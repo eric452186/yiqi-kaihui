@@ -21,6 +21,7 @@ import websockets
 from livekit import rtc
 
 from audio import iter_pcm_for_gemini, make_audio_source, push_pcm_to_source
+from captions import CaptionSegmenter
 from config import (
     ECHO_TARGET_LANGUAGE,
     GEMINI_INPUT_SAMPLE_RATE,
@@ -44,10 +45,21 @@ def build_setup_payload(target_lang: str) -> dict:
     against the previous Node implementation that worked in production).
 
     The model comes from GEMINI_MODEL and `echoTargetLanguage` is on (see
-    config.py); everything else is unchanged from the upstream example."""
+    config.py).
+
+    `inputAudioTranscription` (stage 4) makes Gemini send the speaker's own words
+    with the detected language (`inputTranscription.languageCode`), which becomes
+    the captions' `source_lang`. Both transcription configs sit at the top of
+    `setup`, as in the Live API reference (BidiGenerateContentSetup): the Live
+    Translate guide's example nests them in `generationConfig`, but this endpoint
+    rejects that (close 1007 "Unknown name inputAudioTranscription at
+    'setup.generation_config'", tested 2026-11-10).
+
+    Everything else is unchanged from the upstream example."""
     return {
         "setup": {
             "model": f"models/{gemini_model()}",
+            "inputAudioTranscription": {},
             "outputAudioTranscription": {},
             "generationConfig": {
                 "responseModalities": ["AUDIO"],
@@ -90,6 +102,8 @@ class GeminiSession:
         self._gemini_api_key = gemini_api_key
 
         self._audio_source = make_audio_source()
+        # Caption state: detected source language and the open sentence (captions.py).
+        self._captions = CaptionSegmenter()
         self._local_track: rtc.LocalAudioTrack | None = None
         self._track_sid: str | None = None
         self._consecutive_failures = 0
@@ -141,6 +155,11 @@ class GeminiSession:
             except (asyncio.CancelledError, Exception):
                 pass
         self._tasks.clear()
+
+        # Finish an unfinished caption so a later session for the same speaker and
+        # language starts a new segment instead of continuing this one.
+        if self._captions.pause():
+            await self._publish_transcript("", final=True)
 
         # Unpublish and free the audio source.
         if self._track_sid:
@@ -322,37 +341,57 @@ class GeminiSession:
                                 self._target_lang,
                             )
 
-            # Translated transcript -> text stream for the captions sidebar.
-            ot = sc.get("outputTranscription")
-            if ot and ot.get("text"):
-                await self._publish_transcript(ot["text"], final=False)
-                text_chunks += 1
-                if text_chunks in (1, 10) or text_chunks % 50 == 0:
-                    logger.info(
-                        "gemini transcript chunk #%d for %s -> %s: %r",
-                        text_chunks,
-                        self._speaker_identity,
-                        self._target_lang,
-                        ot["text"][:60],
-                    )
+            # Speaker's own words: only the detected language is used (source_lang).
+            it = sc.get("inputTranscription")
+            if it and self._captions.input_language(it.get("languageCode")):
+                logger.info(
+                    "detected source language for %s -> %s: %s",
+                    self._speaker_identity,
+                    self._target_lang,
+                    self._captions.source_lang,
+                )
 
-            if sc.get("turnComplete"):
+            # Translated transcript -> lk.translation captions, one segment per
+            # sentence (captions.py decides `final`).
+            ot = sc.get("outputTranscription")
+            if ot is not None:
+                text = ot.get("text") or ""
+                if text:
+                    for caption, final in self._captions.output_text(text):
+                        await self._publish_transcript(caption, final=final)
+                    text_chunks += 1
+                    if text_chunks in (1, 10) or text_chunks % 50 == 0:
+                        logger.info(
+                            "gemini transcript chunk #%d for %s -> %s: %r",
+                            text_chunks,
+                            self._speaker_identity,
+                            self._target_lang,
+                            text[:60],
+                        )
+                elif self._captions.pause():
+                    # No text = the speaker paused: finish the open sentence.
+                    await self._publish_transcript("", final=True)
+
+            if sc.get("turnComplete") and self._captions.pause():
                 await self._publish_transcript("", final=True)
 
     async def _publish_transcript(self, text: str, *, final: bool) -> None:
         """Best-effort text-stream publish. Frontend filters by attributes."""
         if not text and not final:
             return
+        attributes = {
+            "target_lang": self._target_lang,
+            "source_identity": self._speaker_identity,
+            "final": "true" if final else "false",
+        }
+        if self._captions.source_lang:
+            attributes["source_lang"] = self._captions.source_lang
         try:
             # Send each chunk as its own text-stream message; frontend appends.
             writer = await self._room.local_participant.stream_text(
                 topic="lk.translation",
                 sender_identity=self._speaker_identity,
-                attributes={
-                    "target_lang": self._target_lang,
-                    "source_identity": self._speaker_identity,
-                    "final": "true" if final else "false",
-                },
+                attributes=attributes,
             )
             if text:
                 await writer.write(text)

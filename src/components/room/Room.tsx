@@ -21,12 +21,12 @@ import { CaptionsArea } from "./CaptionsArea";
 import { ControlBar } from "./ControlBar";
 import { DebugPanel } from "./DebugPanel";
 import { DetailsPanel } from "./DetailsPanel";
-import { fakeCaptionsFor } from "./fakeData";
 import { SelfView } from "./ParticipantTile";
 import { ReadyCard } from "./ReadyCard";
 import { RoomNotices, type RoomNotice } from "./RoomNotices";
 import { TranslationPanel } from "./TranslationPanel";
 import { useLangAttribute } from "./useLangAttribute";
+import { useTranslatedCaptions } from "./useTranslatedCaptions";
 import { useTranslationRouting } from "./useTranslationRouting";
 import { VideoGrid } from "./VideoGrid";
 
@@ -42,7 +42,8 @@ const DEVICE_NOTICE_MS = 8000;
  * - 階段 3：「你偏好的語言」寫進 participant attributes 的 lang 並記在 localStorage；
  *   聽原聲還是 AI 譯音由 useTranslationRouting 照「語言規則」決定（RoomAudioRenderer 在
  *   MeetingClient，只播訂閱的聲音）；講者格子顯示「翻譯自Z」或「無法翻譯」；?debug=1 顯示除錯面板。
- *   選了語言時字幕區仍是階段 1 的假字幕，階段 4 換成真的字幕。
+ * - 階段 4：選了語言時底部是真的翻譯字幕（useTranslatedCaptions，只跟著 AI 譯音出現）；
+ *   「翻譯自Z」的 Z 改用 Live Translate 偵測到的原文語言。
  */
 export function Room({
   code,
@@ -79,18 +80,18 @@ export function Room({
   };
   useLangAttribute(lang);
   const routing = useTranslationRouting(lang);
+  const captions = useTranslatedCaptions(lang, routing);
   const translationChips = useMemo(() => {
     const chips = new Map<string, TranslationChipState>();
     for (const [identity, route] of routing.speakers) {
-      const chip = translationChipFor(route.mode, route.lang);
+      const chip = translationChipFor(route.mode, captions.sourceLangs.get(identity));
       if (chip) chips.set(identity, chip);
     }
     return chips;
-  }, [routing]);
+  }, [routing, captions.sourceLangs]);
   const debug = useDebugMode();
 
   const [panel, setPanel] = useState<Panel>(null);
-  const captions = useMemo(() => fakeCaptionsFor(lang), [lang]);
   const translationOn = lang !== NATIVE_LANG;
 
   // ── 麥克風、鏡頭（LiveKit 的 useTrackToggle：進房時依會前預覽的選擇開啟）──
@@ -187,7 +188,7 @@ export function Room({
             />
             {!alone && <SelfView participant={localParticipant} className="absolute right-4 bottom-4" />}
           </div>
-          {translationOn && <CaptionsArea segments={captions} />}
+          {translationOn && <CaptionsArea segments={captions.segments} />}
         </div>
 
         {panel === "translation" && (

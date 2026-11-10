@@ -97,6 +97,69 @@ export async function turnOffPreJoinMic(page: Page) {
   await expect(micOff).toBeVisible();
 }
 
+/** 字幕區（我的 lang 不是原文時才有）。 */
+export function captionsArea(page: Page): Locator {
+  return page.getByTestId("captions-area");
+}
+
+/** 字幕區目前的每一段：名字列、字幕、是否已結束（final）。 */
+export async function captionSegments(page: Page) {
+  return page.getByTestId("caption-segment").evaluateAll((elements) =>
+    elements.map((element) => ({
+      id: element.getAttribute("data-segment-id") ?? "",
+      label: element.querySelector('[data-testid="caption-speaker"]')?.textContent ?? "",
+      text: element.querySelector('[data-testid="caption-text"]')?.textContent ?? "",
+      final: element.getAttribute("data-final") === "true",
+      sourceLang: element.getAttribute("data-source-lang") ?? "",
+    })),
+  );
+}
+
+export type CaptionSnapshot = Awaited<ReturnType<typeof captionSegments>>[number];
+
+/** 字幕區某個時間點的樣子（startCaptionRecorder 每 200 毫秒記一筆）。 */
+export interface CaptionSample {
+  segments: CaptionSnapshot[];
+  scrollTop: number;
+  clientHeight: number;
+  scrollHeight: number;
+}
+
+/** 開始記錄字幕區：每 200 毫秒記下每一段的內容與捲動位置（看字幕是不是逐步出現、自動捲動）。 */
+export async function startCaptionRecorder(page: Page) {
+  await page.evaluate(() => {
+    const store = window as unknown as { __captionSamples: unknown[]; __captionTimer: number };
+    store.__captionSamples = [];
+    store.__captionTimer = window.setInterval(() => {
+      const area = document.querySelector<HTMLElement>('[data-testid="captions-area"]');
+      if (!area) return;
+      const segments = [...area.querySelectorAll('[data-testid="caption-segment"]')].map(
+        (element) => ({
+          id: element.getAttribute("data-segment-id") ?? "",
+          label: element.querySelector('[data-testid="caption-speaker"]')?.textContent ?? "",
+          text: element.querySelector('[data-testid="caption-text"]')?.textContent ?? "",
+          final: element.getAttribute("data-final") === "true",
+          sourceLang: element.getAttribute("data-source-lang") ?? "",
+        }),
+      );
+      store.__captionSamples.push({
+        segments,
+        scrollTop: area.scrollTop,
+        clientHeight: area.clientHeight,
+        scrollHeight: area.scrollHeight,
+      });
+    }, 200);
+  });
+}
+
+export async function stopCaptionRecorder(page: Page): Promise<CaptionSample[]> {
+  return page.evaluate(() => {
+    const store = window as unknown as { __captionSamples: CaptionSample[]; __captionTimer: number };
+    window.clearInterval(store.__captionTimer);
+    return store.__captionSamples;
+  });
+}
+
 /** 遠端參與者的格子（用名字找）。 */
 export function tileOf(page: Page, name: string): Locator {
   return page.locator(`[data-testid="participant-tile"][data-participant-name="${name}"]`);

@@ -1,10 +1,6 @@
 import { NATIVE_LANG } from "./config";
 import { strings } from "./strings";
-import {
-  getSourceLanguageLabel,
-  isPreferredLang,
-  type PreferredLang,
-} from "./translationLanguages";
+import { getSourceLanguageLabel, type PreferredLang } from "./translationLanguages";
 
 /**
  * 聽音規則（CLAUDE.md「語言規則」）：每位遠端講者，我聽原聲、聽 AI 譯音，還是改播原聲（備援）。
@@ -169,20 +165,18 @@ export interface TranslationChipState {
 
 /**
  * 講者格子右上的膠囊標籤：正在播他的 AI 譯音時「翻譯自Z」（不知道 Z 時「翻譯中」），備援時「無法翻譯」。
- * 階段 3 的 Z＝講者自己選的語言（lang 也代表他平常說的語言）；講者選原文或不認得的值 →「翻譯中」。
+ * Z＝Live Translate 偵測到的講者原文語言（字幕的 source_lang，例如 zh → 中文）：講者還沒開口、
+ * 還沒偵測到，或語言不在對照表裡時顯示「翻譯中」。（階段 3 先用講者自己選的 lang，階段 4 改用偵測結果。）
  */
 export function translationChipFor(
   mode: ListenMode | undefined,
-  speakerLang: string | undefined,
+  detectedSourceLang: string | null | undefined,
 ): TranslationChipState | null {
   if (mode === "fallback") {
     return { state: "unavailable", label: strings.room.translationUnavailable };
   }
   if (mode !== "translation") return null;
-  const source =
-    isPreferredLang(speakerLang) && speakerLang !== NATIVE_LANG
-      ? getSourceLanguageLabel(speakerLang)
-      : null;
+  const source = getSourceLanguageLabel(detectedSourceLang);
   return {
     state: "translating",
     label: source ? strings.room.translatedFrom(source) : strings.room.translating,

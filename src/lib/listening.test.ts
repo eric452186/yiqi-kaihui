@@ -334,24 +334,34 @@ describe("shouldSubscribe", () => {
   });
 });
 
-describe("translationChipFor", () => {
+describe("translationChipFor（Z＝Live Translate 偵測到的原文語言）", () => {
   it.each([
-    ["zh-Hant", "翻譯自中文"],
-    ["zh-Hans", "翻譯自中文"],
+    // Gemini 的 inputTranscription.languageCode 實際是 zh、en、ja 這種主要代碼。
+    ["zh", "翻譯自中文"],
     ["en", "翻譯自英文"],
+    ["ja", "翻譯自日文"],
+    ["zh-Hant", "翻譯自中文"],
     ["pt-BR", "翻譯自葡萄牙文"],
-    [NATIVE_LANG, "翻譯中"],
-    [undefined, "翻譯中"],
-    ["zh", "翻譯中"],
-  ])("播 AI 譯音、講者 lang %j →「%s」", (speakerLang, label) => {
-    expect(translationChipFor("translation", speakerLang)).toEqual({ state: "translating", label });
+    ["es-419", "翻譯自西班牙文"],
+  ])("播 AI 譯音、偵測到 %j →「%s」", (detected, label) => {
+    expect(translationChipFor("translation", detected)).toEqual({ state: "translating", label });
   });
 
+  it.each([undefined, null, "", NATIVE_LANG, "ru"])(
+    "播 AI 譯音、還沒偵測到或對不到名稱（%j）→「翻譯中」",
+    (detected) => {
+      expect(translationChipFor("translation", detected)).toEqual({
+        state: "translating",
+        label: "翻譯中",
+      });
+    },
+  );
+
   it("備援 →「無法翻譯」", () => {
-    expect(translationChipFor("fallback", "zh-Hant")).toEqual({ state: "unavailable", label: "無法翻譯" });
+    expect(translationChipFor("fallback", "zh")).toEqual({ state: "unavailable", label: "無法翻譯" });
   });
 
   it.each(["original", "waiting", undefined] as const)("%s → 沒有標籤", (mode) => {
-    expect(translationChipFor(mode, "zh-Hant")).toBeNull();
+    expect(translationChipFor(mode, "zh")).toBeNull();
   });
 });
