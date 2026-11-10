@@ -114,7 +114,20 @@ GEMINI_API_KEY=
 ```
 
 ### 常用指令
-沿用範例：`pnpm run setup`、`pnpm run dev`（同時跑網站與 Agent，http://localhost:3000）。建置、測試、lint 的指令由 Claude 在階段 0 確認後補在這裡。
+在專案根目錄執行（階段 0 實測確認，2026-11-10）：
+
+| 用途 | 指令 | 階段 0 結果 |
+|---|---|---|
+| 安裝兩邊套件、建立 .env.local 範本 | `pnpm run setup`（已有的 .env.local 不會被覆蓋） | 正常 |
+| 同時跑網站＋翻譯 Agent | `pnpm run dev`（http://localhost:3000；Code 分頁預覽用 `.claude/launch.json` 的 `dev`） | 正常 |
+| 只跑網站／只跑 Agent | `pnpm run dev:web`／`pnpm run dev:agent` | — |
+| 建置網站 | `pnpm run build` | 通過 |
+| 網站 lint | `pnpm run lint` | 範例原有 3 個錯誤（見已知問題） |
+| Agent 單元測試 | `cd translator && uv run pytest` | 11 passed |
+| Agent lint／排版 | `cd translator && uv run ruff check`／`uv run ruff format` | 範例原有 4 個錯誤（見已知問題） |
+| 部署 Agent（階段 6） | `cd translator && lk agent create --secrets-file .env.local .`（第一次），之後 `lk agent deploy` | 尚未執行 |
+
+前端目前沒有單元測試指令（範例沒有）；之後加上測試框架時把指令補在這裡。
 
 ## 介面規格
 - 參考截圖在 `docs/reference/`（README.md 有每張說明）。版面、間距、圓角、顏色、按鈕位置盡量接近截圖。
@@ -143,14 +156,68 @@ GEMINI_API_KEY=
 - Vercel：https://vercel.com/docs
 
 ## 已確認的細節
-（Claude Code 實測後填寫：範例的檔案結構、語言清單、屬性名稱與常數、腳本、套件版本、Live Translate 的實際欄位名稱等。）
+（2026-11-10 階段 0 實測；之後的階段繼續補充）
+
+### 本機環境
+- macOS 27.2（Apple Silicon）。Node.js v26.13.0（Homebrew `node`）、npm 11.20.0；pnpm 由 corepack（Homebrew `corepack` 0.36.0）依 package.json 的 `packageManager: pnpm@10.18.0` 自動使用 10.18.0；uv 0.13.5；Python 3.13.17（uv 管理，`translator/.venv`，與 translator/Dockerfile 的 3.13 一致）；git 2.39.5；LiveKit CLI `lk` 2.19.3（Homebrew）；Google Chrome 157。
+- 網站套件：next 16.3.8（Turbopack）、react／react-dom 19.2.4、livekit-client 2.19.0、@livekit/components-react 2.9.21、@livekit/components-styles 1.2.0、livekit-server-sdk 2.15.3、typescript 5.9.3、eslint 9.39.4。
+- Agent 套件：livekit-agents 1.5.11、livekit（rtc）1.1.8、websockets 16.0、python-dotenv 1.2.2、google-genai 2.5.0（有裝，但範例沒用 SDK）。
+
+### 範例來源與比對
+- 上游 livekit-examples/gemini-live-translate commit 4fe4eac（2026-10-22）。第一個 commit（de69b2e，`stage 0: import official example`）是未修改的上游程式碼，`git diff de69b2e -- src translator` 可看我們改了什麼。
+- 根目錄 AGENTS.md（範例附的 Next.js 規則）：Next.js 16 和舊版差很多，寫 Next.js 程式前先讀 `node_modules/next/dist/docs/` 的對應文件。
+- translator/AGENTS.md 與 translator/.claude/skills/livekit-agents/：LiveKit Agents 開發指引，建議用 `lk docs search`／`lk docs get-page` 查最新文件。
+
+### 範例檔案結構
+| 路徑 | 內容 |
+|---|---|
+| `src/app/page.tsx` | 首頁：Create session → `/session/<UUID>` |
+| `src/app/api/token/route.ts` | `GET /api/token?room=&identity=&name=` → `{ token, serverUrl }`；token 內派送 Agent |
+| `src/app/session/[id]/page.tsx` | 會前頁：名字＋語言（預設 en），存 sessionStorage `lt.displayName`、`lt.lang` |
+| `src/app/session/[id]/room/` | 會議室：RoomClient（取 token、LiveKitRoom、RoomAudioRenderer、StartAudio）、InCall（把 lang 寫進 attributes、版面）、VideoGrid／ParticipantTile／SelfView、ControlBar／LanguagePill、CaptionsSidebar（字幕）、useTranslationRouting.ts（聽音路由）、icons.tsx |
+| `src/lib/config.ts` | `MAX_PARTICIPANTS=8`、`NATIVE_LANG="none"`、`PARTICIPANT_LANG_ATTR="lang"` |
+| `src/lib/languages.ts` | 語言清單（16 種＋none） |
+| `translator/src/agent.py` | `AgentServer`、`@server.rtc_session(agent_name="gemini-translator")`；只自動訂閱音訊；設 `lk.agent.state=listening` |
+| `translator/src/router.py` | TranslationRouter：需求＝(講者, 目標語言)；狀態變動 250ms 後重算；不再需要時寬限 10 秒才關；講者離開立即關 |
+| `translator/src/session.py` | GeminiSession：每組（講者→語言）一條 Gemini WebSocket；發布 tx 音軌與 lk.translation 字幕；失敗時指數退避重連 |
+| `translator/src/audio.py` | 16kHz 進／24kHz 出的 PCM 轉換 |
+| `translator/src/config.py` | 常數（模型、取樣率、debounce、寬限、退避） |
+| `translator/tests/test_router.py` | router 需求計算的單元測試 |
+| `scripts/setup.sh` | 建 .env.local（不覆蓋）＋ `pnpm install` ＋ `uv sync` |
+| `Dockerfile`、`translator/Dockerfile` | 網站（node:22-slim、standalone）、Agent（uv＋Python 3.13，`uv run src/agent.py start`） |
+
+### 屬性、常數與命名（範例）
+- participant attribute `lang`；原文＝`"none"`。Agent 名稱 `gemini-translator`（token route 的 `TRANSLATOR_AGENT_NAME` 與 agent.py 必須一致）。
+- token：TTL 4 小時；權限 roomJoin、canPublish、canPublishData、canSubscribe、canUpdateOwnMetadata；RoomConfiguration：派送 gemini-translator（metadata `{sessionId}`）、emptyTimeout 60 秒、departureTimeout 30 秒、maxParticipants 8。
+- 範例的 identity＝`peer-<8 碼>`、房間名＝網址的 UUID。
+- 譯音音軌：名稱 `tx:<講者 identity>:<lang>`、source＝microphone；前端靠名稱解析（最後一段是語言）。
+- 字幕：text stream topic `lk.translation`，sender_identity＝講者，attributes：`target_lang`、`source_identity`、`final`（"true"/"false"）；每段 outputTranscription 送一則，Gemini `turnComplete` 時送一則空字串 final="true"。
+- Agent 參數：`RECONCILE_DEBOUNCE_SEC=0.25`、`SESSION_GRACE_SEC=10`、重連退避 0.5→1→2→4→8→16→30 秒，連續 5 次失敗後記 ERROR，之後以最長間隔持續重試。
+- 語言清單（範例）：en、es、fr、de、it、pt、ja、ko、zh、ar、hi、ru、tr、nl、pl、sv，加上 none（"None — Native"）。
+
+### Gemini Live Translate（範例 session.py 的實際寫法）
+- 連線：raw WebSocket `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=<GEMINI_API_KEY>`（沒用 google-genai SDK）。
+- setup：`model: "models/gemini-3.5-live-translate-preview"`、`outputAudioTranscription: {}`、`generationConfig.responseModalities: ["AUDIO"]`、`generationConfig.translationConfig: { targetLanguageCode, echoTargetLanguage: false }`、`realtimeInputConfig.automaticActivityDetection.disabled: false`。
+- 輸入：收到 `setupComplete` 後才送 `realtimeInput.audio { mimeType: "audio/pcm;rate=16000", data: <base64> }`。
+- 輸出：`serverContent.modelTurn.parts[].inlineData.data`（24kHz PCM）、`serverContent.outputTranscription.text`、`serverContent.turnComplete`。
+- 實測（headless Chrome＋macOS 合成中文語音，zh→ja）：Gemini setup 約 0.2 秒完成；開始說話後約 3–6 秒出現第一段日文字幕與譯音；聽者只訂閱 1 條音軌（tx），沒有訂閱原聲。
+
+### LiveKit 專案
+- LiveKit Cloud 專案目前沒有已部署的 Agent（`lk agent list`：No agents found），派送都會到本機 `pnpm run dev` 的 Agent；本機 Agent 連到的區域是 Japan。階段 6 部署後雲端與本機 Agent 同名，開發時要留意派送到哪一個。
+
+### 範例和本規格的差異（留給之後的階段）
+- 語言清單 16 種、代碼 zh／pt → 階段 3 換成本規格的 13 種 BCP-47（zh-Hant、zh-Hans、pt-BR…）。
+- `GEMINI_MODEL` 寫死在 translator/src/config.py、`echoTargetLanguage: false` → 階段 3 改讀環境變數、改成 true。
+- router 不翻譯 lang＝none 的講者（程式註解：語言不明就不翻），範例前端這時又會取消訂閱原聲，所以「聽者 X、講者 none」會完全聽不到；本規格要聽到 AI 譯音 → 階段 3 處理。
+- 字幕沒有 `source_lang`、沒開 inputAudioTranscription → 階段 4。
+- 介面英文、字型 Instrument Serif／DM Sans／DM Mono、會前頁選語言、sessionStorage → 階段 1–2 換成 Meet 風格介面。
 
 ## 進度
-目前階段：0
+目前階段：1（尚未開始）
 
 | 階段 | 內容 | 狀態 | 完成日 | 備註 |
 |---|---|---|---|---|
-| 0 | 環境與官方範例跑起來 | 未開始 | | |
+| 0 | 環境與官方範例跑起來 | 完成 | 2026-11-10 | commit `stage 0: base on official example`（上游基準 de69b2e）；自動測試 zh→ja 譯音＋字幕通過，待使用者親自驗收 |
 | 1 | Meet 風格介面（靜態畫面） | 未開始 | | |
 | 2 | 接上真的視訊 | 未開始 | | |
 | 3 | 語言選擇與 AI 翻譯語音 | 未開始 | | |
@@ -167,6 +234,13 @@ GEMINI_API_KEY=
 - 2026-11-10：字幕只跟著 AI 譯音出現；同語言的人與自己說話不顯示字幕。
 - 2026-11-10：echoTargetLanguage 設為 true，處理講者臨時改說聽者語言的情況。
 - 2026-11-10：Live Translate 仍是預覽版，模型代碼放 GEMINI_MODEL，Google 改名時只改設定。
+- 2026-11-10：Node.js 26 LTS 用 Homebrew 安裝（`brew install node`，v26.13.0），不用 nodejs.org 的 .pkg：這台 Mac 原本就用 Homebrew 管 Node（node@24），.pkg 裝在 /usr/local 會被 Homebrew 版蓋過。原本的 node@24 只做 unlink、沒有刪除（`brew link --overwrite node@24` 可切回）；整個過程不用輸入 Mac 密碼。
+- 2026-11-10：pnpm 交給 corepack（Homebrew `corepack`）依範例的 `packageManager` 固定用 pnpm 10.18.0（Node 25 起不再內建 corepack），與範例一致。
+- 2026-11-10：範例取自上游 commit 4fe4eac；第一個 commit 保留未修改的上游程式碼當比對基準。範例附的 CLAUDE.md（只有 `@AGENTS.md` 一行）不採用，保留它的 AGENTS.md。
+- 2026-11-10：兩個 .env.local 從使用者之前跑範例的資料夾複製（使用者同意），只取規格的 4 個變數；舊資料夾多出的 MEETING_PASSCODE 沒帶過來（目前的範例沒用到）。
+- 2026-11-10：translator 用 uv 管理的 Python 3.13（與 translator/Dockerfile 一致），不用系統的 Python 3.12。
 
 ## 已知問題
-（目前沒有）
+- 範例原有的 lint 錯誤（階段 0 不改範例程式）：`pnpm run lint` 有 3 個 react-hooks/set-state-in-effect（session/[id]/page.tsx、room/RoomClient.tsx、room/SelfView.tsx，這些頁面階段 1–2 會被取代）；`uv run ruff check` 有 4 個（tests/test_router.py 未使用的 noqa 與變數）。build 與 pytest 都正常。
+- Agent 把 Gemini 金鑰放在 WebSocket 網址的 `?key=`；萬一錯誤訊息帶出網址，金鑰可能出現在 log（工作規則 4）。階段 5 安全檢查時確認，必要時改用 header 傳金鑰。
+- `pnpm install` 會提示「Ignored build scripts: unrs-resolver」（pnpm 10 預設擋套件的安裝腳本），目前 lint 與 build 不受影響。
