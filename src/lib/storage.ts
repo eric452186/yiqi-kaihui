@@ -1,0 +1,50 @@
+/**
+ * 瀏覽器儲存（localStorage／sessionStorage）。所有 key 集中在這裡。
+ * 讀寫都包在 try/catch：無痕模式或封鎖儲存空間時不能讓畫面壞掉。
+ */
+
+const KEYS = {
+  /** localStorage：會前預覽輸入的名字（不登入，下次自動帶入）。 */
+  displayName: "yiqi.displayName",
+  /** sessionStorage：這個分頁發起過的會議（「我是發起人」）。 */
+  host: (code: string) => `yiqi.host.${code}`,
+  /** sessionStorage：「你的會議已準備就緒」已經顯示過。 */
+  readyCardShown: (code: string) => `yiqi.readyCardShown.${code}`,
+} as const;
+
+function read(storage: "localStorage" | "sessionStorage", key: string): string | null {
+  try {
+    return window[storage].getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function write(storage: "localStorage" | "sessionStorage", key: string, value: string): void {
+  try {
+    window[storage].setItem(key, value);
+  } catch {
+    // 儲存空間不能用時就不記；不影響開會。
+  }
+}
+
+export function loadDisplayName(): string {
+  return read("localStorage", KEYS.displayName) ?? "";
+}
+
+export function saveDisplayName(name: string): void {
+  write("localStorage", KEYS.displayName, name);
+}
+
+/** 按「發起會議」時呼叫：記下這個分頁是這場會議的發起人。 */
+export function markAsHost(code: string): void {
+  write("sessionStorage", KEYS.host(code), "1");
+}
+
+/** 發起人第一次進入會議室時回傳 true，並記下已顯示過。 */
+export function takeReadyCardTurn(code: string): boolean {
+  if (read("sessionStorage", KEYS.host(code)) !== "1") return false;
+  if (read("sessionStorage", KEYS.readyCardShown(code)) === "1") return false;
+  write("sessionStorage", KEYS.readyCardShown(code), "1");
+  return true;
+}

@@ -1,0 +1,90 @@
+@import "tailwindcss";
+
+/*
+ * 新介面的設計基礎（只用在 (main) 底下的頁面；範例原本的頁面在 src/app/session/ 用自己的樣式）。
+ * 顏色參考值見 CLAUDE.md「介面規格」與 docs/reference/README.md。
+ */
+@theme {
+  --font-sans: var(--font-roboto), var(--font-noto-tc), ui-sans-serif, system-ui, sans-serif;
+
+  /* 淺色頁面：首頁、會前預覽、離開頁 */
+  --color-surface: #ffffff;
+  --color-on-surface: #1f1f1f;
+  --color-on-surface-variant: #444746;
+  --color-outline: #747775;
+  --color-outline-variant: #c4c7c5;
+  --color-preview: #3c4043; /* 階段 1 代替鏡頭畫面的灰色方塊 */
+  --color-preview-off: #202124;
+  --color-selected-light: #d3e3fd; /* 淺色選單的選中底色 */
+
+  /* 會議室：深色 */
+  --color-room: #131314;
+  --color-panel: #1e1f20;
+  --color-control: #333537; /* 一般圓形按鈕 */
+  --color-chip: #2a2d30; /* 膠囊標籤 */
+  --color-menu: #28292a;
+  --color-selected-dark: #444746; /* 深色選單的選中底色 */
+  --color-on-dark: #e3e3e3;
+  --color-on-dark-variant: #c4c7c5;
+  --color-outline-dark: #8e918f;
+
+  /* 強調色 */
+  --color-primary: #0b57d0; /* 主按鈕藍 */
+  --color-on-primary: #ffffff;
+  --color-active: #a8c7fa; /* 啟用中（翻譯開啟）淺藍底 */
+  --color-on-active: #062e6f;
+  --color-info: #0842a0; /* 資訊框深藍 */
+  --color-on-info: #d3e3fd;
+  --color-off: #f9dedc; /* 關閉中的麥克風／鏡頭按鈕淺紅底 */
+  --color-on-off: #410e0b;
+  --color-hangup: #dc362e; /* 掛斷紅 */
+  --color-error: #b3261e;
+}
+
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not(:disabled),
+  [role="option"] {
+    cursor: pointer;
+  }
+}
+
+/* Material Design 的「狀態層」：滑過／按下時疊一層目前文字顏色的半透明底 */
+@utility state-layer {
+  position: relative;
+  isolation: isolate;
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    background-color: currentColor;
+    opacity: 0;
+    transition: opacity 150ms;
+    pointer-events: none;
+  }
+
+  &:hover:not(:disabled)::after {
+    opacity: 0.08;
+  }
+
+  &:active:not(:disabled)::after {
+    opacity: 0.12;
+  }
+}
+
+/* 鍵盤操作時的焦點框；深色區塊用 [--focus-ring:var(--color-active)] 改成淺藍 */
+@utility focus-ring {
+  &:focus-visible {
+    outline: 2px solid var(--focus-ring, var(--color-primary));
+    outline-offset: 2px;
+  }
+}
+
+/* 細捲軸（字幕區、選單） */
+@utility scrollbar-thin {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(255 255 255 / 0.3) transparent;
+}

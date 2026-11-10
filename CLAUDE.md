@@ -116,18 +116,19 @@ GEMINI_API_KEY=
 ### 常用指令
 在專案根目錄執行（階段 0 實測確認，2026-11-10）：
 
-| 用途 | 指令 | 階段 0 結果 |
+| 用途 | 指令 | 最近結果（階段 1，2026-11-10） |
 |---|---|---|
-| 安裝兩邊套件、建立 .env.local 範本 | `pnpm run setup`（已有的 .env.local 不會被覆蓋） | 正常 |
+| 安裝兩邊套件、建立 .env.local 範本 | `pnpm run setup`（已有的 .env.local 不會被覆蓋） | 正常（階段 0） |
 | 同時跑網站＋翻譯 Agent | `pnpm run dev`（http://localhost:3000；Code 分頁預覽用 `.claude/launch.json` 的 `dev`） | 正常 |
 | 只跑網站／只跑 Agent | `pnpm run dev:web`／`pnpm run dev:agent` | — |
 | 建置網站 | `pnpm run build` | 通過 |
-| 網站 lint | `pnpm run lint` | 範例原有 3 個錯誤（見已知問題） |
+| 網站 lint | `pnpm run lint` | 範例原有 3 個錯誤（見已知問題）；新介面 0 個 |
+| 前端單元測試（Vitest，只測 `src/**/*.test.ts` 的純函式） | `pnpm test` | 92 passed |
 | Agent 單元測試 | `cd translator && uv run pytest` | 11 passed |
 | Agent lint／排版 | `cd translator && uv run ruff check`／`uv run ruff format` | 範例原有 4 個錯誤（見已知問題） |
 | 部署 Agent（階段 6） | `cd translator && lk agent create --secrets-file .env.local .`（第一次），之後 `lk agent deploy` | 尚未執行 |
 
-前端目前沒有單元測試指令（範例沒有）；之後加上測試框架時把指令補在這裡。
+注意：Next.js 16 同一個資料夾只能有一個 `next dev`（鎖檔 `.next/dev/lock`）；開新的開發伺服器前要先停掉舊的（例如前一個對話留下的）。`next build` 可以和 `next dev` 同時跑。
 
 ## 介面規格
 - 參考截圖在 `docs/reference/`（README.md 有每張說明）。版面、間距、圓角、顏色、按鈕位置盡量接近截圖。
@@ -156,7 +157,7 @@ GEMINI_API_KEY=
 - Vercel：https://vercel.com/docs
 
 ## 已確認的細節
-（2026-11-10 階段 0 實測；之後的階段繼續補充）
+（2026-11-10 階段 0、1 實測；之後的階段繼續補充）
 
 ### 本機環境
 - macOS 27.2（Apple Silicon）。Node.js v26.13.0（Homebrew `node`）、npm 11.20.0；pnpm 由 corepack（Homebrew `corepack` 0.36.0）依 package.json 的 `packageManager: pnpm@10.18.0` 自動使用 10.18.0；uv 0.13.5；Python 3.13.17（uv 管理，`translator/.venv`，與 translator/Dockerfile 的 3.13 一致）；git 2.39.5；LiveKit CLI `lk` 2.19.3（Homebrew）；Google Chrome 157。
@@ -169,9 +170,12 @@ GEMINI_API_KEY=
 - translator/AGENTS.md 與 translator/.claude/skills/livekit-agents/：LiveKit Agents 開發指引，建議用 `lk docs search`／`lk docs get-page` 查最新文件。
 
 ### 範例檔案結構
+階段 1 起，範例原本的 `src/app/layout.tsx`、`globals.css`、`page.tsx` 搬到 `src/app/session/`（內容沒改，網址 `/session/...` 不變），階段 2 結束時整個 `src/app/session/` 刪除。
+
 | 路徑 | 內容 |
 |---|---|
-| `src/app/page.tsx` | 首頁：Create session → `/session/<UUID>` |
+| `src/app/session/layout.tsx`、`globals.css` | 範例的根 layout 與樣式（只套用在 `/session/...`） |
+| `src/app/session/page.tsx` | 範例首頁（原本在 `/`，現在在 `/session`）：Create session → `/session/<UUID>` |
 | `src/app/api/token/route.ts` | `GET /api/token?room=&identity=&name=` → `{ token, serverUrl }`；token 內派送 Agent |
 | `src/app/session/[id]/page.tsx` | 會前頁：名字＋語言（預設 en），存 sessionStorage `lt.displayName`、`lt.lang` |
 | `src/app/session/[id]/room/` | 會議室：RoomClient（取 token、LiveKitRoom、RoomAudioRenderer、StartAudio）、InCall（把 lang 寫進 attributes、版面）、VideoGrid／ParticipantTile／SelfView、ControlBar／LanguagePill、CaptionsSidebar（字幕）、useTranslationRouting.ts（聽音路由）、icons.tsx |
@@ -205,20 +209,49 @@ GEMINI_API_KEY=
 ### LiveKit 專案
 - LiveKit Cloud 專案目前沒有已部署的 Agent（`lk agent list`：No agents found），派送都會到本機 `pnpm run dev` 的 Agent；本機 Agent 連到的區域是 Japan。階段 6 部署後雲端與本機 Agent 同名，開發時要留意派送到哪一個。
 
+### 新介面（階段 1，2026-11-10）
+- 新增套件：tailwindcss 4.3.5、@tailwindcss/postcss 4.3.5（`postcss.config.mjs`）、vitest 5.1.0（`vitest.config.mts`，`@/` 指向 src）；@types/node 從 ^20 升到 26.6.6（配合 Node 26，也是 Vitest 的需求）。
+- 兩個根 layout，樣式完全分開：`src/app/(main)/layout.tsx`（新介面：`lang="zh-Hant-TW"`、next/font、Tailwind、圖示字型）與 `src/app/session/layout.tsx`（範例原本的）。在兩邊之間切換會整頁重新載入（Next.js 的規則），樣式不會互相污染。
+- 檔案：
+  | 路徑 | 內容 |
+  |---|---|
+  | `src/app/(main)/page.tsx` | 首頁 `/` |
+  | `src/app/(main)/[code]/page.tsx` | `/abc-defg-hij`：伺服器端檢查代碼（大寫或少了連字號 → 導到標準格式；格式不對 → `not-found.tsx`「請檢查會議代碼」），再交給 `MeetingClient` |
+  | `src/app/(main)/[code]/[...rest]/page.tsx` | 其他對不到的網址（例如 `/a/b`）也顯示中文的「請檢查會議代碼」，不出現 Next.js 的英文 404 |
+  | `src/app/icon.svg`、`favicon.ico` | 原創 logo（取代範例的 favicon） |
+  | `src/components/meeting/` | `MeetingClient`（會前預覽 → 會議室 → 離開頁，網址不變）、`PreJoin`、`LeftMeeting` |
+  | `src/components/room/` | `Room`、`VideoGrid`／`ParticipantTile`（含 `TranslationChip`、`MutedBadge`）、`SelfView`、`ControlBar`、`CaptionsArea`、`SidePanel`、`TranslationPanel`（＋插圖）、`DetailsPanel`、`ReadyCard`、`fakeData.ts` |
+  | `src/components/home/`、`src/components/ui/` | 首頁元件；共用的 `Icon`、`Logo`、`Dropdown`（listbox，鍵盤 ↑↓／Enter／Esc）、`Avatar` |
+  | `src/lib/strings.ts` | 所有介面文字（含語言顯示名稱 `languages`、原文語言名稱 `sourceLanguages`） |
+  | `src/lib/meetingCode.ts` | 產生代碼（crypto 亂數）、驗證、把輸入（代碼、大寫、10 個字母、完整連結）轉成代碼 |
+  | `src/lib/translationLanguages.ts` | 規格的 13 種語言＋原文選單、`getSourceLanguageLabel()`（取代碼第一段：zh-* → 中文） |
+  | `src/lib/avatar.ts`、`gridLayout.ts`、`time.ts` | 頭像顏色與首字、格子排列（找出最大的 16:9 格子；1 人時填滿）、時間格式（下午4:01） |
+  | `src/lib/storage.ts`、`hooks.ts` | 瀏覽器儲存（try/catch 包好）；時鐘、網址、記住的名字、元素尺寸、複製到剪貼簿的 hooks |
+- 瀏覽器儲存：localStorage `yiqi.displayName`（名字，每打一個字就存）；sessionStorage `yiqi.host.<代碼>`（按「發起會議」時記下＝我是發起人）、`yiqi.readyCardShown.<代碼>`（準備就緒卡片已出現過）。
+- 主題（`src/app/(main)/globals.css` 的 `@theme`）：顏色變成 Tailwind 類別，例如 `bg-room`（#131314）、`bg-panel`（#1e1f20）、`bg-control`（#333537）、`bg-chip`（#2a2d30）、`bg-primary`（#0b57d0）、`bg-active`（#a8c7fa）、`bg-info`（#0842a0）、`bg-off`（#f9dedc）、`bg-hangup`（#dc362e），文字色 `text-on-*`。自訂工具類別：`state-layer`（滑過／按下的半透明底）、`focus-ring`（鍵盤焦點框；深色區用 `[--focus-ring:var(--color-active)]`）、`scrollbar-thin`。
+- 字型：next/font 的 Roboto（latin）＋ Noto Sans TC（`preload: false`，中文依 unicode-range 分段載入）。
+- 圖示：Material Symbols Outlined 不在 next/font 的字型清單，改用 Google Fonts 圖示子集（`icon_names`，只下載用到的圖示）；網址由 `src/components/ui/Icon.tsx` 的 `ICON_NAMES` 自動排序產生，要用新圖示就把名稱加進清單（沒加 TypeScript 會報錯）。
+- Turbopack 會丟掉 CSS 裡的遠端 `@import url(...)`：範例 globals.css 的 Instrument Serif／DM 字型其實從階段 0 就沒載入（階段 0 的 build 產物就沒有），所以新介面的字型一律用 next/font 或 `<link>`。
+- 假資料（`src/components/room/fakeData.ts`）：3 位參與者（陳怡君 zh-Hant 說話中、Emily Carter en、佐藤健太 ja 靜音）、假裝置清單、3 句假字幕（13 種語言的譯文），並照「語言規則」過濾（例如選繁體中文時，陳怡君的話不翻譯、只剩 Emily 的字幕）。階段 2 換掉參與者與裝置、階段 4 換掉字幕後刪除。
+- 會議室的語言只存在畫面狀態（重新整理會回到原文），階段 3 才接到 participant attributes 與 localStorage。
+- 開發時左下角的 Next.js 小圖示會蓋住底部列，已在 `next.config.ts` 設 `devIndicators: false`（錯誤畫面照常顯示）。
+- 截圖驗收方式：Code 分頁的預覽窗格會縮放畫面，所以 1280×800、1920×1080 的精確截圖與互動檢查是用暫時腳本（playwright-core 驅動本機 Chrome，放在對話的暫存資料夾，沒有進專案）跑的，共 72 項；階段 2 規格要的 Playwright 測試再正式放進 `tests/e2e`。
+
 ### 範例和本規格的差異（留給之後的階段）
 - 語言清單 16 種、代碼 zh／pt → 階段 3 換成本規格的 13 種 BCP-47（zh-Hant、zh-Hans、pt-BR…）。
 - `GEMINI_MODEL` 寫死在 translator/src/config.py、`echoTargetLanguage: false` → 階段 3 改讀環境變數、改成 true。
 - router 不翻譯 lang＝none 的講者（程式註解：語言不明就不翻），範例前端這時又會取消訂閱原聲，所以「聽者 X、講者 none」會完全聽不到；本規格要聽到 AI 譯音 → 階段 3 處理。
 - 字幕沒有 `source_lang`、沒開 inputAudioTranscription → 階段 4。
-- 介面英文、字型 Instrument Serif／DM Sans／DM Mono、會前頁選語言、sessionStorage → 階段 1–2 換成 Meet 風格介面。
+- 介面英文、字型 Instrument Serif／DM Sans／DM Mono、會前頁選語言、sessionStorage → 階段 1 已做好新的 Meet 風格介面（假資料）；階段 2 接上真的視訊後刪除範例頁面（`src/app/session/`）。
+- 新介面的語言清單在 `src/lib/translationLanguages.ts`，範例頁面還在用 `src/lib/languages.ts` → 階段 3 合併成一份，並和 translator/ 對齊。
 
 ## 進度
-目前階段：1（尚未開始）
+目前階段：1 完成（等使用者親自驗收）；下一個是階段 2
 
 | 階段 | 內容 | 狀態 | 完成日 | 備註 |
 |---|---|---|---|---|
 | 0 | 環境與官方範例跑起來 | 完成 | 2026-11-10 | commit `stage 0: base on official example`（上游基準 de69b2e）；自動測試 zh→ja 譯音＋字幕通過；使用者親自驗收通過（2026-11-10） |
-| 1 | Meet 風格介面（靜態畫面） | 未開始 | | |
+| 1 | Meet 風格介面（靜態畫面） | 完成 | 2026-11-10 | commit `stage 1: static UI`；7 項驗收標準自動檢查通過（72 項互動／截圖檢查、92 個前端單元測試）；1280×800、1920×1080 與 11 張參考截圖並排比對；使用者親自驗收待做 |
 | 2 | 接上真的視訊 | 未開始 | | |
 | 3 | 語言選擇與 AI 翻譯語音 | 未開始 | | |
 | 4 | 翻譯字幕 | 未開始 | | |
@@ -239,8 +272,20 @@ GEMINI_API_KEY=
 - 2026-11-10：範例取自上游 commit 4fe4eac；第一個 commit 保留未修改的上游程式碼當比對基準。範例附的 CLAUDE.md（只有 `@AGENTS.md` 一行）不採用，保留它的 AGENTS.md。
 - 2026-11-10：兩個 .env.local 從使用者之前跑範例的資料夾複製（使用者同意），只取規格的 4 個變數；舊資料夾多出的 MEETING_PASSCODE 沒帶過來（目前的範例沒用到）。
 - 2026-11-10：translator 用 uv 管理的 Python 3.13（與 translator/Dockerfile 一致），不用系統的 Python 3.12。
+- 2026-11-10（階段 1）：新介面與範例頁面用兩個根 layout 隔開（`src/app/(main)/` 與 `src/app/session/`），範例的首頁、layout、樣式搬到 `src/app/session/`、網址 `/session` 不變；範例會議頁面的程式一行都沒改，留著當對照，階段 2 結束時整個資料夾刪除。
+- 2026-11-10（階段 1）：圖示用 Google Fonts 的 Material Symbols Outlined 圖示子集（只下載用到的十幾個圖示），不用 npm 的 material-symbols 套件（完整字型好幾 MB）。
+- 2026-11-10（階段 1）：前端單元測試用 Vitest（只測純函式），指令 `pnpm test`。
+- 2026-11-10（階段 1）：「我是發起人」記在 sessionStorage：只有按「發起會議」的那個分頁算發起人，貼連結進來的人（包括同一台電腦的無痕視窗）看不到準備就緒卡片；卡片每場只在發起人第一次進會議室時出現。
+- 2026-11-10（階段 1）：名字每打一個字就存進 localStorage，沒按「立即加入」就重新整理也不會不見。
+- 2026-11-10（階段 1）：「重新加入」直接回到會議室（和 Meet 一樣），不再經過會前預覽；會前預覽、會議室、離開頁三個畫面網址都是 `/代碼`。
+- 2026-11-10（階段 1）：必要的錯誤狀態（不算新功能）：首頁輸入無法辨識的代碼時，欄位下方顯示紅字提示；網址的代碼格式不對時顯示「請檢查會議代碼」頁＋「返回主畫面」；大寫或沒有連字號的代碼自動導到標準格式。
+- 2026-11-10（階段 1）：沒有新增功能或按鈕的純文字：首頁插圖下方的小標與說明、語音翻譯面板插圖下方的小標「用你偏好的語言收聽」（對應參考截圖同位置的文字）。首頁插圖的對話泡泡用「你好」⇄「Hello」表示翻譯，是畫面上除了「Beta」和假資料以外唯一的英文。
+- 2026-11-10（階段 1）：會議室的兩個側邊面板（語音翻譯、會議詳細資料）同時只開一個；鏡頭關閉的格子用頭像顏色調暗當底色（參考 ref-10 的紫色小格）。
+- 2026-11-10（階段 1）：favicon 換成自己的 logo（`src/app/icon.svg`＋`favicon.ico`）；`next.config.ts` 關掉開發小圖示（`devIndicators: false`）。
 
 ## 已知問題
-- 範例原有的 lint 錯誤（階段 0 不改範例程式）：`pnpm run lint` 有 3 個 react-hooks/set-state-in-effect（session/[id]/page.tsx、room/RoomClient.tsx、room/SelfView.tsx，這些頁面階段 1–2 會被取代）；`uv run ruff check` 有 4 個（tests/test_router.py 未使用的 noqa 與變數）。build 與 pytest 都正常。
+- 範例原有的 lint 錯誤（階段 0 不改範例程式）：`pnpm run lint` 有 3 個 react-hooks/set-state-in-effect（session/[id]/page.tsx、room/RoomClient.tsx、room/SelfView.tsx，這些頁面階段 2 結束時刪除）；`uv run ruff check` 有 4 個（tests/test_router.py 未使用的 noqa 與變數）。build 與 pytest 都正常。新介面的程式 lint 0 個錯誤。
+- 範例頁面（`/session/...`）的 Instrument Serif／DM 字型沒載入、顯示成備用字型：Turbopack 會丟掉 CSS 裡的遠端 `@import`，階段 0 就是這樣，不影響功能；範例頁面階段 2 結束時刪除。
+- 圖示字型從 Google Fonts 載入：網路很慢時，圖示會先空白一下（最多約 3 秒）才出現。
 - Agent 把 Gemini 金鑰放在 WebSocket 網址的 `?key=`；萬一錯誤訊息帶出網址，金鑰可能出現在 log（工作規則 4）。階段 5 安全檢查時確認，必要時改用 header 傳金鑰。
 - `pnpm install` 會提示「Ignored build scripts: unrs-resolver」（pnpm 10 預設擋套件的安裝腳本），目前 lint 與 build 不受影響。
