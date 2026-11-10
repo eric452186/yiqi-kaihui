@@ -1,7 +1,15 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { loadDisplayName } from "./storage";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { parseMediaPrefs, type MediaPrefs } from "./mediaPrefs";
+import { loadDisplayName, loadMediaPrefsRaw } from "./storage";
 
 // ── 目前時間（每分鐘更新）────────────────────────────────
 
@@ -29,6 +37,30 @@ function getServerMinute(): null {
 export function useMinuteClock(): Date | null {
   const minute = useSyncExternalStore(subscribeMinute, getMinute, getServerMinute);
   return minute === null ? null : new Date(minute * 60_000);
+}
+
+// ── 網路是否連線（瀏覽器的 online／offline 事件）────────────
+
+function subscribeOnlineStatus(onChange: () => void) {
+  window.addEventListener("online", onChange);
+  window.addEventListener("offline", onChange);
+  return () => {
+    window.removeEventListener("online", onChange);
+    window.removeEventListener("offline", onChange);
+  };
+}
+
+function getOnlineStatus(): boolean {
+  return navigator.onLine;
+}
+
+function getServerOnlineStatus(): boolean {
+  return true;
+}
+
+/** 瀏覽器回報的網路狀態（關掉 Wi-Fi 時馬上變成 false，不用等 LiveKit 發現斷線）。 */
+export function useOnlineStatus(): boolean {
+  return useSyncExternalStore(subscribeOnlineStatus, getOnlineStatus, getServerOnlineStatus);
 }
 
 // ── 網站網址 ─────────────────────────────────────────────
@@ -64,6 +96,22 @@ function getServerDisplayName(): null {
 /** localStorage 裡記住的名字；伺服器端與剛載入時是 null。 */
 export function useStoredDisplayName(): string | null {
   return useSyncExternalStore(subscribeStorage, loadDisplayName, getServerDisplayName);
+}
+
+// ── 記住的裝置選擇 ───────────────────────────────────────
+
+function getServerMediaPrefsRaw(): string | null | undefined {
+  return undefined;
+}
+
+/**
+ * localStorage 裡記住的麥克風／鏡頭開關與裝置；伺服器端與剛載入時是 null
+ * （這時還不知道使用者的選擇，不要先開鏡頭）。
+ */
+export function useStoredMediaPrefs(): MediaPrefs | null {
+  // 用原始字串當快照（字串內容一樣就是同一個值），再轉成物件。
+  const raw = useSyncExternalStore(subscribeStorage, loadMediaPrefsRaw, getServerMediaPrefsRaw);
+  return useMemo(() => (raw === undefined ? null : parseMediaPrefs(raw)), [raw]);
 }
 
 // ── 元素尺寸 ─────────────────────────────────────────────

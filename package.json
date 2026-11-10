@@ -11,11 +11,11 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@livekit/components-react": "^2.9.21",
-    "@livekit/components-styles": "^1.2.0",
     "livekit-client": "^2.19.0",
     "livekit-server-sdk": "^2.15.2",
     "next": "16.3.8",
@@ -23,6 +23,7 @@
     "react-dom": "19.2.4"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.0",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/node": "^26.6.6",
     "@types/react": "^19",

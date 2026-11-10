@@ -1,63 +1,163 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useAudioPlayback,
+  useConnectionState,
+  useLocalParticipant,
+  useRemoteParticipants,
+  useRoomContext,
+  useTrackToggle,
+} from "@livekit/components-react";
+import { ConnectionState, RoomEvent, Track } from "livekit-client";
 import { NATIVE_LANG } from "@/lib/config";
+import { useOnlineStatus } from "@/lib/hooks";
+import { classifyMediaError, type MediaKind } from "@/lib/mediaErrors";
+import { strings } from "@/lib/strings";
 import type { PreferredLang } from "@/lib/translationLanguages";
 import { CaptionsArea } from "./CaptionsArea";
 import { ControlBar } from "./ControlBar";
 import { DetailsPanel } from "./DetailsPanel";
-import { FAKE_PARTICIPANTS, fakeCaptionsFor } from "./fakeData";
+import { fakeCaptionsFor } from "./fakeData";
+import { SelfView } from "./ParticipantTile";
 import { ReadyCard } from "./ReadyCard";
-import { SelfView } from "./SelfView";
+import { RoomNotices, type RoomNotice } from "./RoomNotices";
 import { TranslationPanel } from "./TranslationPanel";
 import { VideoGrid } from "./VideoGrid";
 
 type Panel = "translation" | "details" | null;
 
-/** 會議室（階段 1：假資料 3 位參與者；語言只存在畫面狀態，階段 3 才接到 LiveKit）。 */
+const RECONNECTED_NOTICE_MS = 3000;
+const DEVICE_NOTICE_MS = 8000;
+
+/**
+ * 會議室（階段 2：LiveKit 的真實參與者）。
+ * - 遠端參與者排成格子；翻譯 Agent 是隱藏的參與者，不顯示格子。
+ * - 有遠端參與者時自己的畫面在右下角；只有自己時，自己的畫面放大在中間（同 Meet）。
+ * - 這個階段大家都聽原聲（RoomAudioRenderer 在 MeetingClient）；語言只存在畫面狀態，
+ *   選了語言時字幕區仍是階段 1 的假字幕（階段 3 接上 attributes、階段 4 換成真的字幕）。
+ */
 export function Room({
   code,
-  displayName,
-  micOn,
-  camOn,
   meetingUrl,
+  initialMicOn,
+  initialCamOn,
   readyCardOpen,
-  onToggleMic,
-  onToggleCam,
   onCloseReadyCard,
   onLeave,
 }: {
   code: string;
-  displayName: string;
-  micOn: boolean;
-  camOn: boolean;
   meetingUrl: string;
+  /** 進房後要不要開麥克風／鏡頭（會前預覽或離開前的選擇）。 */
+  initialMicOn: boolean;
+  initialCamOn: boolean;
   readyCardOpen: boolean;
-  onToggleMic: () => void;
-  onToggleCam: () => void;
   onCloseReadyCard: () => void;
-  onLeave: () => void;
+  onLeave: (media: { micOn: boolean; camOn: boolean }) => void;
 }) {
+  const room = useRoomContext();
+  const { localParticipant } = useLocalParticipant();
+  const remoteParticipants = useRemoteParticipants();
+  const people = useMemo(
+    () => remoteParticipants.filter((participant) => !participant.isAgent),
+    [remoteParticipants],
+  );
+
   const [lang, setLang] = useState<PreferredLang>(NATIVE_LANG);
   const [panel, setPanel] = useState<Panel>(null);
   const captions = useMemo(() => fakeCaptionsFor(lang), [lang]);
   const translationOn = lang !== NATIVE_LANG;
 
+  // ── 麥克風、鏡頭（LiveKit 的 useTrackToggle：進房時依會前預覽的選擇開啟）──
+  const [deviceNotice, setDeviceNotice] = useState<RoomNotice | null>(null);
+  const deviceNoticeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(deviceNoticeTimer.current), []);
+
+  const showDeviceError = useCallback((kind: MediaKind, error: Error) => {
+    const denied = classifyMediaError(error) === "denied";
+    const text =
+      kind === "audio"
+        ? denied
+          ? strings.notice.micDenied
+          : strings.notice.micFailed
+        : denied
+          ? strings.notice.cameraDenied
+          : strings.notice.cameraFailed;
+    setDeviceNotice({ id: `device-${kind}`, text });
+    clearTimeout(deviceNoticeTimer.current);
+    deviceNoticeTimer.current = setTimeout(() => setDeviceNotice(null), DEVICE_NOTICE_MS);
+  }, []);
+
+  const mic = useTrackToggle({
+    source: Track.Source.Microphone,
+    initialState: initialMicOn,
+    onDeviceError: (error) => showDeviceError("audio", error),
+  });
+  const cam = useTrackToggle({
+    source: Track.Source.Camera,
+    initialState: initialCamOn,
+    onDeviceError: (error) => showDeviceError("video", error),
+  });
+
+  // ── 斷線重連的提示：LiveKit 正在重新連線，或瀏覽器回報網路斷了（LiveKit 約 15 秒後才會發現）──
+  const connectionState = useConnectionState(room);
+  const online = useOnlineStatus();
+  const reconnecting =
+    !online ||
+    connectionState === ConnectionState.Reconnecting ||
+    connectionState === ConnectionState.SignalReconnecting;
+  const [justReconnected, setJustReconnected] = useState(false);
+
+  useEffect(() => {
+    let previous = room.state;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onStateChanged = (state: ConnectionState) => {
+      const wasReconnecting =
+        previous === ConnectionState.Reconnecting ||
+        previous === ConnectionState.SignalReconnecting;
+      previous = state;
+      if (wasReconnecting && state === ConnectionState.Connected) {
+        setJustReconnected(true);
+        clearTimeout(timer);
+        timer = setTimeout(() => setJustReconnected(false), RECONNECTED_NOTICE_MS);
+      } else if (state !== ConnectionState.Connected) {
+        setJustReconnected(false);
+      }
+    };
+    room.on(RoomEvent.ConnectionStateChanged, onStateChanged);
+    return () => {
+      room.off(RoomEvent.ConnectionStateChanged, onStateChanged);
+      clearTimeout(timer);
+    };
+  }, [room]);
+
+  // ── 瀏覽器擋下自動播放時，讓使用者按一下就能聽到聲音（取代範例的 StartAudio）──
+  const { canPlayAudio, startAudio } = useAudioPlayback(room);
+
+  const notices: RoomNotice[] = [];
+  if (reconnecting) notices.push({ id: "reconnecting", text: strings.notice.reconnecting, busy: true });
+  else if (justReconnected) notices.push({ id: "reconnected", text: strings.notice.reconnected });
+  if (!canPlayAudio) {
+    notices.push({
+      id: "audio-blocked",
+      text: strings.notice.audioBlocked,
+      action: { label: strings.notice.playAudio, onClick: () => void startAudio() },
+    });
+  }
+  if (deviceNotice) notices.push(deviceNotice);
+
   const togglePanel = (next: Exclude<Panel, null>) =>
     setPanel((current) => (current === next ? null : next));
+
+  const alone = people.length === 0;
 
   return (
     <div className="fixed inset-0 flex flex-col overflow-hidden bg-room text-on-dark [--focus-ring:var(--color-active)]">
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="relative min-h-0 flex-1 p-4">
-            <VideoGrid participants={FAKE_PARTICIPANTS} myLang={lang} />
-            <SelfView
-              name={displayName}
-              micOn={micOn}
-              camOn={camOn}
-              className="absolute right-4 bottom-4"
-            />
+            <VideoGrid participants={alone ? [localParticipant] : people} />
+            {!alone && <SelfView participant={localParticipant} className="absolute right-4 bottom-4" />}
           </div>
           {translationOn && <CaptionsArea segments={captions} />}
         </div>
@@ -72,18 +172,21 @@ export function Room({
 
       <ControlBar
         code={code}
-        micOn={micOn}
-        camOn={camOn}
+        micOn={mic.enabled}
+        camOn={cam.enabled}
+        micPending={mic.pending}
+        camPending={cam.pending}
         translationOn={translationOn}
         translationPanelOpen={panel === "translation"}
         detailsOpen={panel === "details"}
-        onToggleMic={onToggleMic}
-        onToggleCam={onToggleCam}
+        onToggleMic={() => void mic.toggle()}
+        onToggleCam={() => void cam.toggle()}
         onToggleTranslation={() => togglePanel("translation")}
         onToggleDetails={() => togglePanel("details")}
-        onLeave={onLeave}
+        onLeave={() => onLeave({ micOn: mic.enabled, camOn: cam.enabled })}
       />
 
+      <RoomNotices notices={notices} />
       {readyCardOpen && <ReadyCard meetingUrl={meetingUrl} onClose={onCloseReadyCard} />}
     </div>
   );

@@ -12,3 +12,6 @@ export const NATIVE_LANG = "none";
 
 // Participant attribute carrying each participant's chosen language.
 export const PARTICIPANT_LANG_ATTR = "lang";
+
+/** 名字最多幾個字（會前預覽的名字欄位與 token API 共用）。 */
+export const MAX_NAME_LENGTH = 40;

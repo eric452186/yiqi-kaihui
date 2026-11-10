@@ -1,45 +1,23 @@
 import { NATIVE_LANG } from "@/lib/config";
-import { strings } from "@/lib/strings";
-import {
-  getSourceLanguageLabel,
-  type PreferredLang,
-  type SupportedLang,
-} from "@/lib/translationLanguages";
+import type { PreferredLang, SupportedLang } from "@/lib/translationLanguages";
 
 /**
- * 階段 1 的假資料（靜態畫面用）。階段 2 換成真的參與者與裝置、階段 4 換成真的字幕後刪除。
- * 假字幕與講者標籤已照 CLAUDE.md「語言規則」過濾，方便預覽各種語言下的畫面。
+ * 階段 1 的假字幕（字幕區的畫面用）。階段 2 已把假參與者與假裝置換成 LiveKit 的真實資料，
+ * 這裡只剩字幕；階段 4 換成真的字幕（lk.translation）後整個檔案刪除。
+ * 假字幕已照 CLAUDE.md「語言規則」過濾，方便預覽各種語言下的畫面。
  */
 
-export interface FakeParticipant {
+interface FakeSpeaker {
   id: string;
   name: string;
   lang: SupportedLang;
-  micOn: boolean;
-  speaking: boolean;
 }
 
-export const FAKE_PARTICIPANTS: readonly FakeParticipant[] = [
-  { id: "fake-yijun", name: "陳怡君", lang: "zh-Hant", micOn: true, speaking: true },
-  { id: "fake-emily", name: "Emily Carter", lang: "en", micOn: true, speaking: false },
-  { id: "fake-kenta", name: "佐藤健太", lang: "ja", micOn: false, speaking: false },
+/** 假字幕的講者（不是會議裡的參與者）。 */
+export const FAKE_CAPTION_SPEAKERS: readonly FakeSpeaker[] = [
+  { id: "fake-yijun", name: "陳怡君", lang: "zh-Hant" },
+  { id: "fake-emily", name: "Emily Carter", lang: "en" },
 ];
-
-/** 會前預覽的假裝置清單（階段 2 換成瀏覽器回報的真實裝置）。 */
-export const FAKE_DEVICES = {
-  microphones: [
-    { value: "default-mic", label: "預設 - MacBook Pro 麥克風" },
-    { value: "airpods-mic", label: "AirPods Pro" },
-  ],
-  speakers: [
-    { value: "default-speaker", label: "預設 - MacBook Pro 喇叭" },
-    { value: "airpods-speaker", label: "AirPods Pro" },
-  ],
-  cameras: [
-    { value: "facetime", label: "FaceTime HD 相機" },
-    { value: "external-camera", label: "外接 USB 鏡頭" },
-  ],
-} as const;
 
 interface FakeUtterance {
   id: string;
@@ -124,7 +102,7 @@ export function fakeCaptionsFor(myLang: PreferredLang): CaptionSegment[] {
   if (myLang === NATIVE_LANG) return [];
   const segments: CaptionSegment[] = [];
   for (const utterance of FAKE_UTTERANCES) {
-    const speaker = FAKE_PARTICIPANTS.find((p) => p.id === utterance.speakerId);
+    const speaker = FAKE_CAPTION_SPEAKERS.find((p) => p.id === utterance.speakerId);
     const text = utterance.text[myLang];
     if (!speaker || speaker.lang === myLang || !text) continue;
     segments.push({
@@ -137,15 +115,4 @@ export function fakeCaptionsFor(myLang: PreferredLang): CaptionSegment[] {
     });
   }
   return segments.slice(-3);
-}
-
-/** 講者格子右上的標籤：正在把這位講者翻成我的語言時顯示「翻譯自Z」。 */
-export function fakeTranslationLabel(
-  participant: FakeParticipant,
-  myLang: PreferredLang,
-): string | null {
-  if (myLang === NATIVE_LANG || participant.lang === myLang) return null;
-  if (!participant.speaking || !participant.micOn) return null;
-  const source = getSourceLanguageLabel(participant.lang);
-  return source ? strings.room.translatedFrom(source) : strings.room.translating;
 }

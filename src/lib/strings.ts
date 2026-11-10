@@ -28,7 +28,10 @@ export const strings = {
     title: "準備好加入了嗎？",
     nameLabel: "你的名字",
     joinNow: "立即加入",
+    joining: "正在加入…",
     cameraOff: "鏡頭已關閉",
+    cameraStarting: "鏡頭啟動中…",
+    cameraUnavailable: "無法使用鏡頭",
     turnOnMic: "開啟麥克風",
     turnOffMic: "關閉麥克風",
     turnOnCamera: "開啟鏡頭",
@@ -37,6 +40,47 @@ export const strings = {
     speaker: "喇叭",
     camera: "鏡頭",
     deviceLabel: (kind: string, device: string) => `${kind}：${device}`,
+    /** 裝置選單：還沒取得權限時瀏覽器不給裝置名稱。 */
+    permissionNeeded: "需要權限",
+    noDevice: "找不到裝置",
+    systemDefault: "系統預設",
+  },
+
+  /** 會前預覽：鏡頭／麥克風無法使用時的說明（CLAUDE.md 階段 2：拒絕權限時顯示中文說明與重試方法）。 */
+  mediaProblem: {
+    devices: { video: "鏡頭", audio: "麥克風", both: "鏡頭和麥克風" },
+    denied: {
+      title: (devices: string) => `無法使用${devices}`,
+      body: (devices: string) => `瀏覽器沒有允許這個網站使用${devices}。可以這樣重試：`,
+      steps: (siteSettings: string) => [
+        `按一下網址列左邊的網站設定圖示，把${siteSettings}改成「允許」，再重新整理頁面。`,
+        "如果剛才只是關掉了瀏覽器的詢問視窗，按一下預覽畫面上的按鈕，瀏覽器會再問一次。",
+        "還是不行的話，請到電腦的隱私權設定允許瀏覽器使用（Mac：系統設定 → 隱私權與安全性 → 相機／麥克風）。",
+      ],
+      /** Chrome 網站設定裡的名稱。 */
+      siteSettings: { video: "「攝影機」", audio: "「麥克風」", both: "「攝影機」和「麥克風」" },
+    },
+    notFound: {
+      title: (devices: string) => `找不到${devices}`,
+      body: (devices: string) =>
+        `請確認${devices}已經接上電腦，再按一下預覽畫面上的按鈕重試；有多個裝置時，也可以從下方選單換一個。`,
+    },
+    inUse: {
+      title: (devices: string) => `${devices}正在被其他程式使用`,
+      body: () =>
+        "請關閉其他正在使用的程式或分頁（例如其他視訊會議），再按一下預覽畫面上的按鈕重試；也可以從下方選單換一個裝置。",
+    },
+    other: {
+      title: (devices: string) => `無法啟動${devices}`,
+      body: () => "請重新整理頁面再試一次；有多個裝置時，也可以從下方選單換一個。",
+    },
+  },
+
+  /** 「立即加入」／「重新加入」失敗時的提示。 */
+  joinError: {
+    roomFull: (max: number) => `這場會議已滿（最多 ${max} 人），暫時無法加入。`,
+    network: "無法連線到會議，請檢查網路後再試一次。",
+    unavailable: "目前無法加入會議，請稍後再試一次。",
   },
 
   room: {
@@ -50,6 +94,18 @@ export const strings = {
     translation: "語音翻譯",
     leave: "退出通話",
     details: "會議詳細資料",
+  },
+
+  /** 會議室的提示（深色小方塊，底部列上方）。 */
+  notice: {
+    reconnecting: "連線中斷，正在重新連線…",
+    reconnected: "已重新連線",
+    audioBlocked: "瀏覽器暫停了會議的聲音",
+    playAudio: "播放聲音",
+    micFailed: "無法開啟麥克風，請確認麥克風已接上，且沒有被其他程式使用",
+    cameraFailed: "無法開啟鏡頭，請確認鏡頭已接上，且沒有被其他程式使用",
+    micDenied: "瀏覽器沒有允許使用麥克風，請到網址列左邊的網站設定改成「允許」",
+    cameraDenied: "瀏覽器沒有允許使用鏡頭，請到網址列左邊的網站設定改成「允許」",
   },
 
   readyCard: {
@@ -86,7 +142,9 @@ export const strings = {
 
   left: {
     title: "你已離開會議",
+    connectionLost: "與會議的連線中斷了。",
     rejoin: "重新加入",
+    rejoining: "正在加入…",
     returnHome: "返回主畫面",
   },
 

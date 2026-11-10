@@ -9,6 +9,7 @@ const ICON_NAMES = [
   "call_end",
   "close",
   "content_copy",
+  "error",
   "headphones",
   "hearing",
   "info",

@@ -1,51 +1,109 @@
 "use client";
 
-import { useId, useState, type FormEvent } from "react";
-import { FAKE_DEVICES } from "@/components/room/fakeData";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { facingModeFromLocalTrack, type LocalVideoTrack } from "livekit-client";
 import { Dropdown, type DropdownOption } from "@/components/ui/Dropdown";
 import { Icon, type IconName } from "@/components/ui/Icon";
 import { Logo } from "@/components/ui/Logo";
+import { MAX_NAME_LENGTH } from "@/lib/config";
+import { buildDeviceOptions, pickSelectedDevice, type DeviceOption } from "@/lib/devices";
 import { useStoredDisplayName } from "@/lib/hooks";
+import { groupMediaProblems, type MediaKind } from "@/lib/mediaErrors";
+import { DEFAULT_MEDIA_PREFS, type MediaPrefs } from "@/lib/mediaPrefs";
 import { saveDisplayName } from "@/lib/storage";
 import { strings } from "@/lib/strings";
+import type { JoinSettings } from "./connectToMeeting";
+import { MediaProblemPanel } from "./MediaProblemPanel";
+import { supportsSpeakerSelection, useMediaDeviceList, usePreviewMedia } from "./usePreviewMedia";
 
-const MAX_NAME_LENGTH = 40;
-
-/** 會前預覽：左邊預覽（階段 1 用灰色方塊）與裝置選單；右邊名字與「立即加入」。 */
+/**
+ * 會前預覽：左邊是自己的鏡頭畫面（名字在左上、麥克風／鏡頭圓鈕在下方中間）與三個裝置選單；
+ * 右邊「準備好加入了嗎？」、名字欄位、「立即加入」。
+ * 第一次進來時瀏覽器會詢問鏡頭和麥克風權限；開關與裝置選擇記在 localStorage。
+ */
 export function PreJoin({
-  micOn,
-  camOn,
-  onToggleMic,
-  onToggleCam,
+  prefs,
+  onChangePrefs,
+  joining,
+  error,
   onJoin,
 }: {
-  micOn: boolean;
-  camOn: boolean;
-  onToggleMic: () => void;
-  onToggleCam: () => void;
-  onJoin: (name: string) => void;
+  /** 記住的選擇；剛載入、還沒讀到時是 null（這時先不開鏡頭）。 */
+  prefs: MediaPrefs | null;
+  onChangePrefs: (patch: Partial<MediaPrefs>) => void;
+  joining: boolean;
+  error: string | null;
+  /** 加入會議：名字、麥克風／鏡頭開關，以及選單上顯示的裝置（都是這台電腦現在接著的裝置）。 */
+  onJoin: (name: string, media: Omit<JoinSettings, "name">) => void;
 }) {
   const storedName = useStoredDisplayName();
   const [typedName, setTypedName] = useState<string | null>(null);
   const name = typedName ?? storedName ?? "";
-  const canJoin = name.trim().length > 0;
+  const canJoin = name.trim().length > 0 && prefs !== null && !joining;
 
-  const [microphone, setMicrophone] = useState<string>(FAKE_DEVICES.microphones[0].value);
-  const [speaker, setSpeaker] = useState<string>(FAKE_DEVICES.speakers[0].value);
-  const [camera, setCamera] = useState<string>(FAKE_DEVICES.cameras[0].value);
+  const choices = prefs ?? DEFAULT_MEDIA_PREFS;
+  const media = usePreviewMedia({
+    enabled: prefs !== null,
+    micOn: choices.micOn,
+    camOn: choices.camOn,
+    micId: choices.micId,
+    camId: choices.camId,
+  });
+  const micOn = choices.micOn && !media.problems.audio;
+  const camOn = choices.camOn && !media.problems.video;
+
+  const microphones = useMediaDeviceList("audioinput", media.version);
+  const speakers = useMediaDeviceList("audiooutput", media.version);
+  const cameras = useMediaDeviceList("videoinput", media.version);
+  const speakerSelectable = useSyncExternalStore(
+    subscribeNothing,
+    supportsSpeakerSelection,
+    () => false,
+  );
+
+  const micOptions = buildDeviceOptions(microphones, deviceLabels(strings.preJoin.microphone));
+  const cameraOptions = buildDeviceOptions(cameras, deviceLabels(strings.preJoin.camera));
+  const speakerOptions: DeviceOption[] =
+    speakerSelectable && speakers.length > 0
+      ? buildDeviceOptions(speakers, deviceLabels(strings.preJoin.speaker))
+      : [{ value: "", label: strings.preJoin.systemDefault }];
+  const selected = {
+    micId: pickSelectedDevice(micOptions, choices.micId, media.activeIds.audio),
+    speakerId: pickSelectedDevice(speakerOptions, choices.speakerId),
+    camId: pickSelectedDevice(cameraOptions, choices.camId, media.activeIds.video),
+  };
 
   function changeName(value: string) {
     setTypedName(value);
     saveDisplayName(value);
   }
 
+  /** 按預覽畫面上的圓鈕：開關；有問題（例如沒權限）時改成重試。 */
+  function toggle(kind: MediaKind) {
+    const key = kind === "audio" ? "micOn" : "camOn";
+    if (media.problems[kind]) {
+      if (!choices[key]) onChangePrefs({ [key]: true });
+      media.retry(kind);
+      return;
+    }
+    onChangePrefs({ [key]: !choices[key] });
+  }
+
+  function changeDevice(kind: MediaKind, deviceId: string) {
+    if (!deviceId) return;
+    onChangePrefs(kind === "audio" ? { micId: deviceId } : { camId: deviceId });
+    if (media.problems[kind]) media.retry(kind);
+  }
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const trimmed = name.trim();
-    if (!trimmed) return;
+    if (!trimmed || !canJoin) return;
     saveDisplayName(trimmed);
-    onJoin(trimmed);
+    onJoin(trimmed, { micOn, camOn, ...selected });
   }
+
+  const problemGroups = groupMediaProblems(media.problems);
 
   return (
     <div className="flex min-h-dvh flex-col">
@@ -56,10 +114,23 @@ export function PreJoin({
       <main className="flex flex-1 items-center justify-center px-6 pt-4 pb-16">
         <div className="flex w-full items-center justify-center gap-x-16 gap-y-10 max-lg:flex-col">
           <section className="flex w-full max-w-[680px] flex-col items-center 2xl:max-w-[880px]">
-            <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-preview">
-              {!camOn && (
-                <div className="absolute inset-0 grid place-items-center bg-preview-off text-2xl text-white">
-                  {strings.preJoin.cameraOff}
+            <div
+              data-testid="prejoin-preview"
+              data-camera-device={media.videoTrack ? media.activeIds.video : undefined}
+              data-mic-device={media.audioTrack ? media.activeIds.audio : undefined}
+              className="relative aspect-video w-full overflow-hidden rounded-xl bg-preview-off"
+            >
+              {media.videoTrack && camOn ? (
+                <PreviewVideo track={media.videoTrack} />
+              ) : (
+                <div className="absolute inset-0 grid place-items-center px-6 text-center text-2xl text-white">
+                  {prefs === null
+                    ? ""
+                    : media.problems.video
+                      ? strings.preJoin.cameraUnavailable
+                      : !choices.camOn
+                        ? strings.preJoin.cameraOff
+                        : strings.preJoin.cameraStarting}
                 </div>
               )}
               {name.trim() && (
@@ -73,39 +144,45 @@ export function PreJoin({
                   onIcon="mic"
                   offIcon="mic_off"
                   label={micOn ? strings.preJoin.turnOffMic : strings.preJoin.turnOnMic}
-                  onClick={onToggleMic}
+                  disabled={prefs === null}
+                  onClick={() => toggle("audio")}
                 />
                 <PreviewToggle
                   on={camOn}
                   onIcon="videocam"
                   offIcon="videocam_off"
                   label={camOn ? strings.preJoin.turnOffCamera : strings.preJoin.turnOnCamera}
-                  onClick={onToggleCam}
+                  disabled={prefs === null}
+                  onClick={() => toggle("video")}
                 />
               </div>
             </div>
+
+            {problemGroups.map((group) => (
+              <MediaProblemPanel key={group.problem} group={group} className="mt-4" />
+            ))}
 
             <div className="mt-4 flex flex-wrap justify-center gap-3">
               <DevicePill
                 icon="mic"
                 kind={strings.preJoin.microphone}
-                options={FAKE_DEVICES.microphones}
-                value={microphone}
-                onChange={setMicrophone}
+                options={micOptions}
+                value={selected.micId}
+                onChange={(id) => changeDevice("audio", id)}
               />
               <DevicePill
                 icon="volume_up"
                 kind={strings.preJoin.speaker}
-                options={FAKE_DEVICES.speakers}
-                value={speaker}
-                onChange={setSpeaker}
+                options={speakerOptions}
+                value={selected.speakerId}
+                onChange={(id) => id && onChangePrefs({ speakerId: id })}
               />
               <DevicePill
                 icon="videocam"
                 kind={strings.preJoin.camera}
-                options={FAKE_DEVICES.cameras}
-                value={camera}
-                onChange={setCamera}
+                options={cameraOptions}
+                value={selected.camId}
+                onChange={(id) => changeDevice("video", id)}
               />
             </div>
           </section>
@@ -117,10 +194,16 @@ export function PreJoin({
               <button
                 type="submit"
                 disabled={!canJoin}
-                className="state-layer focus-ring mt-6 h-13 w-[240px] rounded-full bg-primary text-base font-medium text-on-primary disabled:bg-on-surface/12 disabled:text-on-surface/38"
+                aria-busy={joining || undefined}
+                className="state-layer focus-ring mt-6 h-13 w-[240px] rounded-full bg-primary text-base font-medium text-on-primary disabled:bg-on-surface/12 disabled:text-on-surface/38 aria-busy:cursor-progress"
               >
-                {strings.preJoin.joinNow}
+                {joining ? strings.preJoin.joining : strings.preJoin.joinNow}
               </button>
+              {error && (
+                <p role="alert" className="mt-4 max-w-[300px] text-sm text-error">
+                  {error}
+                </p>
+              )}
             </form>
           </section>
         </div>
@@ -129,17 +212,57 @@ export function PreJoin({
   );
 }
 
+function subscribeNothing() {
+  return () => {};
+}
+
+function deviceLabels(kind: string) {
+  return {
+    kind,
+    permissionNeeded: strings.preJoin.permissionNeeded,
+    noDevice: strings.preJoin.noDevice,
+  };
+}
+
+/** 自己的鏡頭畫面（前鏡頭左右鏡像，跟照鏡子一樣）。 */
+function PreviewVideo({ track }: { track: LocalVideoTrack }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  const mirrored = facingModeFromLocalTrack(track).facingMode === "user";
+
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    track.attach(element);
+    return () => {
+      track.detach(element);
+    };
+  }, [track]);
+
+  return (
+    <video
+      ref={ref}
+      data-testid="prejoin-video"
+      autoPlay
+      muted
+      playsInline
+      className={`absolute inset-0 size-full object-cover ${mirrored ? "-scale-x-100" : ""}`}
+    />
+  );
+}
+
 function PreviewToggle({
   on,
   onIcon,
   offIcon,
   label,
+  disabled = false,
   onClick,
 }: {
   on: boolean;
   onIcon: IconName;
   offIcon: IconName;
   label: string;
+  disabled?: boolean;
   onClick: () => void;
 }) {
   return (
@@ -147,6 +270,7 @@ function PreviewToggle({
       type="button"
       aria-label={label}
       title={label}
+      disabled={disabled}
       onClick={onClick}
       className={`state-layer focus-ring grid size-14 place-items-center rounded-full text-white [--focus-ring:var(--color-active)] ${
         on ? "border border-white" : "bg-hangup"

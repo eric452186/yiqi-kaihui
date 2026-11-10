@@ -1,5 +1,8 @@
 "use client";
 
+// 範例原本的翻譯路由 hook（從已刪除的 src/app/session/[id]/room/ 搬來，內容沒改）。
+// 階段 2 還沒有任何畫面使用它（大家都聽原聲）；階段 3 照 CLAUDE.md「語言規則」改寫後接到會議室。
+
 import { useEffect } from "react";
 import { useRoomContext } from "@livekit/components-react";
 import {

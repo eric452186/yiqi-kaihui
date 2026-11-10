@@ -13,6 +13,8 @@ export function ControlBar({
   code,
   micOn,
   camOn,
+  micPending = false,
+  camPending = false,
   translationOn,
   translationPanelOpen,
   detailsOpen,
@@ -25,6 +27,9 @@ export function ControlBar({
   code: string;
   micOn: boolean;
   camOn: boolean;
+  /** 正在開關麥克風／鏡頭（等瀏覽器開啟裝置），這時按鈕暫停反應，避免連按。 */
+  micPending?: boolean;
+  camPending?: boolean;
   translationOn: boolean;
   translationPanelOpen: boolean;
   detailsOpen: boolean;
@@ -49,12 +54,14 @@ export function ControlBar({
           label={micOn ? strings.room.turnOffMic : strings.room.turnOnMic}
           icon={micOn ? "mic" : "mic_off"}
           variant={micOn ? "default" : "off"}
+          pending={micPending}
           onClick={onToggleMic}
         />
         <ControlButton
           label={camOn ? strings.room.turnOffCamera : strings.room.turnOnCamera}
           icon={camOn ? "videocam" : "videocam_off"}
           variant={camOn ? "default" : "off"}
+          pending={camPending}
           onClick={onToggleCam}
         />
         <ControlButton
@@ -107,12 +114,14 @@ function ControlButton({
   icon,
   variant,
   expanded,
+  pending = false,
   onClick,
 }: {
   label: string;
   icon: IconName;
   variant: keyof typeof VARIANTS;
   expanded?: boolean;
+  pending?: boolean;
   onClick: () => void;
 }) {
   return (
@@ -121,8 +130,10 @@ function ControlButton({
       aria-label={label}
       title={label}
       aria-expanded={expanded}
-      onClick={onClick}
-      className={`state-layer focus-ring grid h-12 place-items-center transition-[width,border-radius,background-color] duration-200 ${VARIANTS[variant]}`}
+      aria-busy={pending || undefined}
+      data-variant={variant}
+      onClick={pending ? undefined : onClick}
+      className={`state-layer focus-ring grid h-12 place-items-center transition-[width,border-radius,background-color] duration-200 aria-busy:cursor-progress ${VARIANTS[variant]}`}
     >
       <Icon name={icon} />
     </button>

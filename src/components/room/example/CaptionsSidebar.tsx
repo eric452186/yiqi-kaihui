@@ -1,5 +1,9 @@
 "use client";
 
+// 範例原本的字幕側欄（從已刪除的 src/app/session/[id]/room/ 搬來，內容沒改，只留著參考它
+// 讀 lk.translation 文字串流與分段的寫法）。它的樣式隨範例頁面刪除了，沒有任何畫面使用它；
+// 階段 4 把字幕接到新介面的 CaptionsArea 後刪除。
+
 import { useEffect, useMemo, useRef } from "react";
 import {
   useRemoteParticipants,

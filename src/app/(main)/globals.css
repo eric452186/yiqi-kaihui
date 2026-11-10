@@ -13,8 +13,7 @@
   --color-on-surface-variant: #444746;
   --color-outline: #747775;
   --color-outline-variant: #c4c7c5;
-  --color-preview: #3c4043; /* 階段 1 代替鏡頭畫面的灰色方塊 */
-  --color-preview-off: #202124;
+  --color-preview-off: #202124; /* 會前預覽沒有鏡頭畫面時的底色 */
   --color-selected-light: #d3e3fd; /* 淺色選單的選中底色 */
 
   /* 會議室：深色 */

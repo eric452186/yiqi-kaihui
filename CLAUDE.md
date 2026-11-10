@@ -116,14 +116,15 @@ GEMINI_API_KEY=
 ### 常用指令
 在專案根目錄執行（階段 0 實測確認，2026-11-10）：
 
-| 用途 | 指令 | 最近結果（階段 1，2026-11-10） |
+| 用途 | 指令 | 最近結果（階段 2，2026-11-10） |
 |---|---|---|
 | 安裝兩邊套件、建立 .env.local 範本 | `pnpm run setup`（已有的 .env.local 不會被覆蓋） | 正常（階段 0） |
 | 同時跑網站＋翻譯 Agent | `pnpm run dev`（http://localhost:3000；Code 分頁預覽用 `.claude/launch.json` 的 `dev`） | 正常 |
 | 只跑網站／只跑 Agent | `pnpm run dev:web`／`pnpm run dev:agent` | — |
 | 建置網站 | `pnpm run build` | 通過 |
-| 網站 lint | `pnpm run lint` | 範例原有 3 個錯誤（見已知問題）；新介面 0 個 |
-| 前端單元測試（Vitest，只測 `src/**/*.test.ts` 的純函式） | `pnpm test` | 92 passed |
+| 網站 lint | `pnpm run lint` | 0 個錯誤（範例的 3 個錯誤隨範例頁面刪除） |
+| 前端單元測試（Vitest，只測 `src/**/*.test.ts` 的純函式） | `pnpm test` | 116 passed |
+| 端對端測試（Playwright＋本機 Chrome 假鏡頭／假麥克風，`tests/e2e`；連真的 LiveKit Cloud，網站沒在跑時自動 `pnpm run dev`） | `pnpm test:e2e` | 5 passed（約 45 秒） |
 | Agent 單元測試 | `cd translator && uv run pytest` | 11 passed |
 | Agent lint／排版 | `cd translator && uv run ruff check`／`uv run ruff format` | 範例原有 4 個錯誤（見已知問題） |
 | 部署 Agent（階段 6） | `cd translator && lk agent create --secrets-file .env.local .`（第一次），之後 `lk agent deploy` | 尚未執行 |
@@ -170,7 +171,7 @@ GEMINI_API_KEY=
 - translator/AGENTS.md 與 translator/.claude/skills/livekit-agents/：LiveKit Agents 開發指引，建議用 `lk docs search`／`lk docs get-page` 查最新文件。
 
 ### 範例檔案結構
-階段 1 起，範例原本的 `src/app/layout.tsx`、`globals.css`、`page.tsx` 搬到 `src/app/session/`（內容沒改，網址 `/session/...` 不變），階段 2 結束時整個 `src/app/session/` 刪除。
+階段 1 起，範例原本的 `src/app/layout.tsx`、`globals.css`、`page.tsx` 搬到 `src/app/session/`。**階段 2 已刪除整個 `src/app/session/`**（網址 `/session/...` 現在顯示「請檢查會議代碼」），只留下 `useTranslationRouting.ts`（階段 3 用）與 `CaptionsSidebar.tsx`（階段 4 參考）搬到 `src/components/room/example/`，內容沒改。下表是範例原本的結構（`git show de69b2e` 可看原檔）。
 
 | 路徑 | 內容 |
 |---|---|
@@ -179,7 +180,7 @@ GEMINI_API_KEY=
 | `src/app/api/token/route.ts` | `GET /api/token?room=&identity=&name=` → `{ token, serverUrl }`；token 內派送 Agent |
 | `src/app/session/[id]/page.tsx` | 會前頁：名字＋語言（預設 en），存 sessionStorage `lt.displayName`、`lt.lang` |
 | `src/app/session/[id]/room/` | 會議室：RoomClient（取 token、LiveKitRoom、RoomAudioRenderer、StartAudio）、InCall（把 lang 寫進 attributes、版面）、VideoGrid／ParticipantTile／SelfView、ControlBar／LanguagePill、CaptionsSidebar（字幕）、useTranslationRouting.ts（聽音路由）、icons.tsx |
-| `src/lib/config.ts` | `MAX_PARTICIPANTS=8`、`NATIVE_LANG="none"`、`PARTICIPANT_LANG_ATTR="lang"` |
+| `src/lib/config.ts` | `MAX_PARTICIPANTS=8`、`NATIVE_LANG="none"`、`PARTICIPANT_LANG_ATTR="lang"`（階段 2 加上 `MAX_NAME_LENGTH=40`，token API 也改用這裡的 `MAX_PARTICIPANTS`） |
 | `src/lib/languages.ts` | 語言清單（16 種＋none） |
 | `translator/src/agent.py` | `AgentServer`、`@server.rtc_session(agent_name="gemini-translator")`；只自動訂閱音訊；設 `lk.agent.state=listening` |
 | `translator/src/router.py` | TranslationRouter：需求＝(講者, 目標語言)；狀態變動 250ms 後重算；不再需要時寬限 10 秒才關；講者離開立即關 |
@@ -193,7 +194,7 @@ GEMINI_API_KEY=
 ### 屬性、常數與命名（範例）
 - participant attribute `lang`；原文＝`"none"`。Agent 名稱 `gemini-translator`（token route 的 `TRANSLATOR_AGENT_NAME` 與 agent.py 必須一致）。
 - token：TTL 4 小時；權限 roomJoin、canPublish、canPublishData、canSubscribe、canUpdateOwnMetadata；RoomConfiguration：派送 gemini-translator（metadata `{sessionId}`）、emptyTimeout 60 秒、departureTimeout 30 秒、maxParticipants 8。
-- 範例的 identity＝`peer-<8 碼>`、房間名＝網址的 UUID。
+- 範例的 identity＝`peer-<8 碼>`、房間名＝網址的 UUID（階段 2 起改成：identity＝伺服器產生的 UUID、房間名＝會議代碼）。
 - 譯音音軌：名稱 `tx:<講者 identity>:<lang>`、source＝microphone；前端靠名稱解析（最後一段是語言）。
 - 字幕：text stream topic `lk.translation`，sender_identity＝講者，attributes：`target_lang`、`source_identity`、`final`（"true"/"false"）；每段 outputTranscription 送一則，Gemini `turnComplete` 時送一則空字串 final="true"。
 - Agent 參數：`RECONCILE_DEBOUNCE_SEC=0.25`、`SESSION_GRACE_SEC=10`、重連退避 0.5→1→2→4→8→16→30 秒，連續 5 次失敗後記 ERROR，之後以最長間隔持續重試。
@@ -232,27 +233,55 @@ GEMINI_API_KEY=
 - 字型：next/font 的 Roboto（latin）＋ Noto Sans TC（`preload: false`，中文依 unicode-range 分段載入）。
 - 圖示：Material Symbols Outlined 不在 next/font 的字型清單，改用 Google Fonts 圖示子集（`icon_names`，只下載用到的圖示）；網址由 `src/components/ui/Icon.tsx` 的 `ICON_NAMES` 自動排序產生，要用新圖示就把名稱加進清單（沒加 TypeScript 會報錯）。
 - Turbopack 會丟掉 CSS 裡的遠端 `@import url(...)`：範例 globals.css 的 Instrument Serif／DM 字型其實從階段 0 就沒載入（階段 0 的 build 產物就沒有），所以新介面的字型一律用 next/font 或 `<link>`。
-- 假資料（`src/components/room/fakeData.ts`）：3 位參與者（陳怡君 zh-Hant 說話中、Emily Carter en、佐藤健太 ja 靜音）、假裝置清單、3 句假字幕（13 種語言的譯文），並照「語言規則」過濾（例如選繁體中文時，陳怡君的話不翻譯、只剩 Emily 的字幕）。階段 2 換掉參與者與裝置、階段 4 換掉字幕後刪除。
+- 假資料（`src/components/room/fakeData.ts`）：階段 1 有 3 位假參與者、假裝置清單、3 句假字幕（13 種語言的譯文）。**階段 2 已刪除假參與者與假裝置**，只剩假字幕（講者清單 `FAKE_CAPTION_SPEAKERS`：陳怡君 zh-Hant、Emily Carter en，照「語言規則」過濾），階段 4 換成真的字幕後整個檔案刪除。
 - 會議室的語言只存在畫面狀態（重新整理會回到原文），階段 3 才接到 participant attributes 與 localStorage。
 - 開發時左下角的 Next.js 小圖示會蓋住底部列，已在 `next.config.ts` 設 `devIndicators: false`（錯誤畫面照常顯示）。
-- 截圖驗收方式：Code 分頁的預覽窗格會縮放畫面，所以 1280×800、1920×1080 的精確截圖與互動檢查是用暫時腳本（playwright-core 驅動本機 Chrome，放在對話的暫存資料夾，沒有進專案）跑的，共 72 項；階段 2 規格要的 Playwright 測試再正式放進 `tests/e2e`。
+- 截圖驗收方式：Code 分頁的預覽窗格會縮放畫面，所以 1280×800、1920×1080 的精確截圖與互動檢查是用暫時腳本（playwright-core 驅動本機 Chrome，放在對話的暫存資料夾，沒有進專案）跑的，共 72 項；階段 2 起正式的 Playwright 測試放在 `tests/e2e`（`pnpm test:e2e`）。
+
+### 接上真的視訊（階段 2，2026-11-10）
+- token API：`POST /api/token`，JSON `{ room, name }` → `{ token, serverUrl }`（`Cache-Control: no-store`；GET 回 405）。`parseTokenRequest()`（`src/lib/tokenRequest.ts`）檢查：room 必須是標準會議代碼、name 去掉前後空白後 1–40 字、不能有控制字元，否則 400。identity 由伺服器 `randomUUID()` 產生（瀏覽器不能指定）。JWT 實際內容（e2e 解碼確認）：`sub`＝UUID、`name`、有效 4 小時、`video.room`＝代碼＋roomJoin／canPublish／canPublishData／canSubscribe／canUpdateOwnMetadata、`roomConfig` 派送 `gemini-translator`、maxParticipants 8、emptyTimeout 60、departureTimeout 30。
+- 連線（照 LiveKit 文件建議，不用 `LiveKitRoom`）：按「立即加入」／「重新加入」時 `connectToMeeting()` 取 token、`new Room({ adaptiveStream: true, dynacast: true, audioCaptureDefaults, videoCaptureDefaults（720p）, audioOutput })`、`room.connect()`；成功後才切到會議室，用 `RoomContext.Provider` 提供給 hooks，`RoomAudioRenderer` 播放所有遠端聲音。進房後麥克風／鏡頭由 `useTrackToggle({ initialState })` 依會前預覽的選擇開啟（會前預覽的裝置先關掉、進房再由 LiveKit 開，照 LiveKit 官方 meet 範例）。
+- **指定裝置一定要用 `{ exact: deviceId }`**：只寫 deviceId 時瀏覽器當成「偏好」，實測 Chrome 選了 fake_device_1 卻開成 fake_device_0。會前預覽切換（`track.setDeviceId({ exact })`）與進房（captureDefaults）都用 exact；記住的裝置拔掉時改用預設裝置。進房時傳的是選單上顯示的裝置（一定是現在接著的）。
+- 會前預覽（`src/components/meeting/usePreviewMedia.ts`）：鏡頭和麥克風第一次一起要權限（只跳一次詢問視窗）；開關關掉就停止裝置；同一時間只跑一個開啟流程（livekit-client 的 `Mutex`）。失敗原因 `classifyMediaError()`：NotAllowedError→denied、NotFound／Overconstrained→notFound、NotReadable→inUse、其他→other；兩個一起要失敗時，denied 先查 `navigator.permissions` 再分開開有權限的那個（不會連跳兩次詢問），其他原因分開再試一次找出是哪一個。網站權限改成「允許」時（permissions 的 change 事件）自動重試；按預覽上的按鈕也會重試。裝置清單用 `Room.getLocalDevices(kind, false)`（不另外要權限）＋ devicechange 事件；沒權限時瀏覽器不給名稱 → 選單顯示「需要權限」。喇叭：瀏覽器沒有 `setSinkId`（Safari 等）時只有「系統預設」。
+- 選擇記在 localStorage `yiqi.mediaPrefs`（JSON：micOn、camOn、micId、speakerId、camId，`parseMediaPrefs()` 壞掉的欄位用預設）。會議室裡開關麥克風／鏡頭不改這個預設；「重新加入」沿用離開前的狀態。
+- 會議室：遠端參與者用 `useRemoteParticipants()` 再濾掉 `participant.isAgent`（翻譯 Agent 的 kind＝AGENT，identity 像 `agent-AJ_xxx`，第一個人進房後約 2–5 秒加入）。格子用 `useParticipantTracks`（鏡頭）、`useIsMuted`（沒有麥克風音軌也算靜音）、`useIsSpeaking`（靜音時不亮框）、`VideoTrack`；只有自己時自己的畫面放大在中間，有人時自己在右下小畫面；自己的畫面左右鏡像。頭像顏色用名字當種子（重新加入顏色不變）。
+- 斷線：LiveKit 約 15 秒才發現網路斷了（之後狀態 Reconnecting），網路恢復後約 3 秒重新連上；所以另外聽瀏覽器的 online／offline 事件，關掉網路就馬上顯示「連線中斷，正在重新連線…」，連回來顯示「已重新連線」3 秒。不是自己掛斷的斷線（DisconnectReason ≠ CLIENT_INITIATED）→ 離開頁多一行「與會議的連線中斷了。」。
+- 這個階段 Agent 會進房但不開任何 Gemini 翻譯（沒人設定 lang 屬性；Agent log 沒有 `translator.session`），所以大家都聽原聲、沒有 Gemini 費用。
+- **每場上限實測沒有作用**：LiveKit Cloud 上用 API 建立 maxParticipants＝1 的房間，第 2 個人仍能進入；上限 2 人＋Agent 時第 2 個人也能進（共 3 位）。所以「這場會議已滿」的提示（`classifyJoinError()` 依 LiveKit 的錯誤訊息判斷）還沒真的出現過，見已知問題。
+- Chrome 假裝置（e2e）：`--use-fake-device-for-media-stream=device-count=2` → 鏡頭 fake_device_0／fake_device_1，麥克風 Fake Default Audio Input／Fake Audio Input 1、2，喇叭 Fake Default Audio Output…；`--use-file-for-fake-audio-capture=<wav>` 播放測試程式產生的「模仿說話」聲音（純音會被降噪消掉）。`--use-fake-ui-for-media-stream` 會蓋過所有權限封鎖，所以拒絕權限的測試另開一個沒有這個旗標的 Chrome，再用 CDP `Browser.setPermission`（名稱 `camera`／`microphone`，要帶 `browserContextId`）封鎖。
+- Code 分頁的預覽窗格（Browser 窗格）不允許使用鏡頭／麥克風：在那裡開會前預覽會看到「無法使用鏡頭和麥克風」說明（正常）；要測鏡頭用自己的 Chrome 或 `pnpm test:e2e`。
+- 套件：新增 @playwright/test 1.65.0（用本機的 Google Chrome，`channel: "chrome"`，不下載瀏覽器）；移除 @livekit/components-styles（新介面不用）。
+- 檔案（階段 2 新增或大改）：
+  | 路徑 | 內容 |
+  |---|---|
+  | `src/app/api/token/route.ts` | POST token API（見上） |
+  | `src/components/meeting/MeetingClient.tsx` | 會前預覽 → 連線 → 會議室 → 離開頁；記住選擇、加入／掛斷／重新加入、非自己掛斷的斷線 |
+  | `src/components/meeting/connectToMeeting.ts` | 取 token＋建立 Room＋連線 |
+  | `src/components/meeting/PreJoin.tsx`、`usePreviewMedia.ts`、`MediaProblemPanel.tsx` | 真的鏡頭預覽、裝置選單、權限問題說明 |
+  | `src/components/room/Room.tsx` | 真的參與者、`useTrackToggle`、斷線／聲音被擋／裝置錯誤提示 |
+  | `src/components/room/ParticipantTile.tsx` | `ParticipantTile`（格子）與 `SelfView`（右下小畫面）共用 LiveKit hooks |
+  | `src/components/room/RoomNotices.tsx` | 底部列上方的提示 |
+  | `src/components/room/example/` | 範例保留的 `useTranslationRouting.ts`、`CaptionsSidebar.tsx`（沒有畫面使用） |
+  | `src/lib/tokenRequest.ts`、`mediaPrefs.ts`、`mediaErrors.ts`、`devices.ts` | 純函式（都有單元測試） |
+  | `playwright.config.ts`、`tests/e2e/` | e2e：兩人通話（會前預覽、切換裝置、準備就緒卡片與複製、互相看到聽到、Agent 不顯示、靜音／亮框、鏡頭關閉、詳細資料複製、斷線重連、掛斷、格子消失、重新加入、返回主畫面）、拒絕權限、token API、加入失敗 |
 
 ### 範例和本規格的差異（留給之後的階段）
 - 語言清單 16 種、代碼 zh／pt → 階段 3 換成本規格的 13 種 BCP-47（zh-Hant、zh-Hans、pt-BR…）。
 - `GEMINI_MODEL` 寫死在 translator/src/config.py、`echoTargetLanguage: false` → 階段 3 改讀環境變數、改成 true。
 - router 不翻譯 lang＝none 的講者（程式註解：語言不明就不翻），範例前端這時又會取消訂閱原聲，所以「聽者 X、講者 none」會完全聽不到；本規格要聽到 AI 譯音 → 階段 3 處理。
 - 字幕沒有 `source_lang`、沒開 inputAudioTranscription → 階段 4。
-- 介面英文、字型 Instrument Serif／DM Sans／DM Mono、會前頁選語言、sessionStorage → 階段 1 已做好新的 Meet 風格介面（假資料）；階段 2 接上真的視訊後刪除範例頁面（`src/app/session/`）。
-- 新介面的語言清單在 `src/lib/translationLanguages.ts`，範例頁面還在用 `src/lib/languages.ts` → 階段 3 合併成一份，並和 translator/ 對齊。
+- 介面英文、字型 Instrument Serif／DM Sans／DM Mono、會前頁選語言、sessionStorage → 階段 1 做好新的 Meet 風格介面，階段 2 接上真的視訊並刪除範例頁面（已完成）。
+- 新介面的語言清單在 `src/lib/translationLanguages.ts`；`src/lib/languages.ts`（範例的 16 種）現在只剩範例保留的 `CaptionsSidebar.tsx` 在用 → 階段 3 合併成一份，並和 translator/ 對齊。
+- 範例的 `useTranslationRouting`（`src/components/room/example/`）在階段 2 沒有接上（大家都聽原聲）→ 階段 3 照「語言規則」改寫後接到會議室。
 
 ## 進度
-目前階段：2（尚未開始）
+目前階段：2（完成，等使用者親自驗收）；下一個是階段 3
 
 | 階段 | 內容 | 狀態 | 完成日 | 備註 |
 |---|---|---|---|---|
 | 0 | 環境與官方範例跑起來 | 完成 | 2026-11-10 | commit `stage 0: base on official example`（上游基準 de69b2e）；自動測試 zh→ja 譯音＋字幕通過；使用者親自驗收通過（2026-11-10） |
 | 1 | Meet 風格介面（靜態畫面） | 完成 | 2026-11-10 | commit `stage 1: static UI`；7 項驗收標準自動檢查通過（72 項互動／截圖檢查、92 個前端單元測試）；1280×800、1920×1080 與 11 張參考截圖並排比對；使用者親自驗收通過（2026-11-10） |
-| 2 | 接上真的視訊 | 未開始 | | |
+| 2 | 接上真的視訊 | 完成 | 2026-11-10 | commit `stage 2: real video`；7 項驗收標準自動檢查通過（`pnpm test:e2e` 5 個端對端測試：兩人通話全流程含斷線重連、拒絕權限、token API、加入失敗；116 個前端單元測試）；範例頁面已刪除；等使用者親自驗收 |
 | 3 | 語言選擇與 AI 翻譯語音 | 未開始 | | |
 | 4 | 翻譯字幕 | 未開始 | | |
 | 5 | 穩定性與細節 | 未開始 | | |
@@ -282,10 +311,23 @@ GEMINI_API_KEY=
 - 2026-11-10（階段 1）：沒有新增功能或按鈕的純文字：首頁插圖下方的小標與說明、語音翻譯面板插圖下方的小標「用你偏好的語言收聽」（對應參考截圖同位置的文字）。首頁插圖的對話泡泡用「你好」⇄「Hello」表示翻譯，是畫面上除了「Beta」和假資料以外唯一的英文。
 - 2026-11-10（階段 1）：會議室的兩個側邊面板（語音翻譯、會議詳細資料）同時只開一個；鏡頭關閉的格子用頭像顏色調暗當底色（參考 ref-10 的紫色小格）。
 - 2026-11-10（階段 1）：favicon 換成自己的 logo（`src/app/icon.svg`＋`favicon.ico`）；`next.config.ts` 關掉開發小圖示（`devIndicators: false`）。
+- 2026-11-10（階段 2）：token API 改用 POST＋JSON（名字不出現在網址與伺服器存取紀錄），identity 由伺服器產生隨機 UUID（瀏覽器不能指定，別人無法用同一個 identity 把人擠出會議）；派送 Agent、上限、有效時間、權限沿用範例。
+- 2026-11-10（階段 2）：照 LiveKit 文件建議用 `RoomContext.Provider`＋自己建立的 `Room`（不用 `LiveKitRoom`）；按按鈕時才連線，連上後才進會議室。會前預覽的鏡頭／麥克風在加入時先關掉，進房再由 LiveKit 依同樣的裝置開啟（照 LiveKit 官方 meet 範例）。
+- 2026-11-10（階段 2）：指定裝置一律用 exact（實測只寫 deviceId 時 Chrome 會開錯鏡頭）。
+- 2026-11-10（階段 2）：會前預覽的麥克風／鏡頭開關與三個裝置都記在 localStorage（`yiqi.mediaPrefs`）；會議室裡的開關不改這個預設；「重新加入」沿用離開前的開關狀態。
+- 2026-11-10（階段 2）：只有自己在會議裡時，自己的畫面放大在中間（同 Meet，ref-04 的準備就緒卡片也是疊在自己的畫面上）；有其他人時照階段 1：遠端格子＋自己在右下。自己的畫面左右鏡像。
+- 2026-11-10（階段 2）：必要的錯誤狀態（照階段 1 的原則，不算新功能、沒有新增功能按鈕）：會前預覽的鏡頭／麥克風問題說明（沒權限、找不到、被占用、其他，含重試方法；按預覽上的按鈕重試，網站權限改成允許時自動重試）；加入失敗的原因（會前預覽「立即加入」下方、離開頁「重新加入」下方）；會議室提示：重新連線中／已重新連線、麥克風或鏡頭打不開、瀏覽器擋下聲音時的「播放聲音」（取代範例的 StartAudio，否則可能聽不到別人）；非自己掛斷時離開頁多一行說明；喇叭不能選時顯示「系統預設」。
+- 2026-11-10（階段 2）：語音翻譯面板維持階段 1 的樣子（選的語言只存在畫面、字幕區仍是假字幕、不顯示「翻譯自Z」），階段 3 接上 attributes 與譯音、階段 4 換成真的字幕。
+- 2026-11-10（階段 2）：範例保留的翻譯路由 hook 與字幕側欄搬到 `src/components/room/example/`（內容沒改）；移除用不到的 @livekit/components-styles。
+- 2026-11-10（階段 2）：端對端測試用 @playwright/test＋本機的 Google Chrome（不下載瀏覽器），連真的 LiveKit Cloud 與本機 Agent，放在 `tests/e2e`，指令 `pnpm test:e2e`。
 
 ## 已知問題
-- 範例原有的 lint 錯誤（階段 0 不改範例程式）：`pnpm run lint` 有 3 個 react-hooks/set-state-in-effect（session/[id]/page.tsx、room/RoomClient.tsx、room/SelfView.tsx，這些頁面階段 2 結束時刪除）；`uv run ruff check` 有 4 個（tests/test_router.py 未使用的 noqa 與變數）。build 與 pytest 都正常。新介面的程式 lint 0 個錯誤。
-- 範例頁面（`/session/...`）的 Instrument Serif／DM 字型沒載入、顯示成備用字型：Turbopack 會丟掉 CSS 裡的遠端 `@import`，階段 0 就是這樣，不影響功能；範例頁面階段 2 結束時刪除。
+- 範例原有的 lint 錯誤：`uv run ruff check` 有 4 個（tests/test_router.py 未使用的 noqa 與變數，階段 3 改 router 測試時一起處理）；pytest 正常。網站的 3 個 lint 錯誤已隨範例頁面刪除（`pnpm run lint` 0 個錯誤）。
+- 每場最多 8 人的上限（token 的 RoomConfiguration，沿用範例）在 LiveKit Cloud 實測沒有擋人（見「已確認的細節」階段 2），「這場會議已滿」的提示也還沒真的出現過 → 階段 5 安全／穩定性檢查時確認，必要時在 token API 先查房間人數。
+- 網路「看起來連著但其實不通」（例如 Wi-Fi 有連上但沒有網路）時，瀏覽器不會發出 offline 事件，要等 LiveKit 約 15 秒後才顯示「正在重新連線」→ 階段 5 處理網路中斷時再改善。
+- 會前預覽沒有麥克風音量指示（規格沒有），要確認麥克風有沒有收到聲音，請進會議後由另一個視窗聽。
+- Code 分頁的預覽窗格不允許使用鏡頭／麥克風，在那裡只會看到「無法使用鏡頭和麥克風」的說明；親自測試請用自己的 Chrome。
+- `pnpm test:e2e` 會連真的 LiveKit Cloud 並派送本機 Agent，每跑一次約用掉幾分鐘的免費參與者分鐘數（不會用到 Gemini）。
 - 圖示字型從 Google Fonts 載入：網路很慢時，圖示會先空白一下（最多約 3 秒）才出現。
 - Agent 把 Gemini 金鑰放在 WebSocket 網址的 `?key=`；萬一錯誤訊息帶出網址，金鑰可能出現在 log（工作規則 4）。階段 5 安全檢查時確認，必要時改用 header 傳金鑰。
 - `pnpm install` 會提示「Ignored build scripts: unrs-resolver」（pnpm 10 預設擋套件的安裝腳本），目前 lint 與 build 不受影響。

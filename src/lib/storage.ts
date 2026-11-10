@@ -1,3 +1,5 @@
+import { parseMediaPrefs, serializeMediaPrefs, type MediaPrefs } from "./mediaPrefs";
+
 /**
  * 瀏覽器儲存（localStorage／sessionStorage）。所有 key 集中在這裡。
  * 讀寫都包在 try/catch：無痕模式或封鎖儲存空間時不能讓畫面壞掉。
@@ -6,6 +8,8 @@
 const KEYS = {
   /** localStorage：會前預覽輸入的名字（不登入，下次自動帶入）。 */
   displayName: "yiqi.displayName",
+  /** localStorage：會前預覽的麥克風／鏡頭開關與三個裝置選擇（JSON，見 mediaPrefs.ts）。 */
+  mediaPrefs: "yiqi.mediaPrefs",
   /** sessionStorage：這個分頁發起過的會議（「我是發起人」）。 */
   host: (code: string) => `yiqi.host.${code}`,
   /** sessionStorage：「你的會議已準備就緒」已經顯示過。 */
@@ -34,6 +38,19 @@ export function loadDisplayName(): string {
 
 export function saveDisplayName(name: string): void {
   write("localStorage", KEYS.displayName, name);
+}
+
+/** localStorage 的原始字串（給 useSyncExternalStore 比對用，內容沒變就是同一個字串）。 */
+export function loadMediaPrefsRaw(): string | null {
+  return read("localStorage", KEYS.mediaPrefs);
+}
+
+export function loadMediaPrefs(): MediaPrefs {
+  return parseMediaPrefs(loadMediaPrefsRaw());
+}
+
+export function saveMediaPrefs(prefs: MediaPrefs): void {
+  write("localStorage", KEYS.mediaPrefs, serializeMediaPrefs(prefs));
 }
 
 /** 按「發起會議」時呼叫：記下這個分頁是這場會議的發起人。 */
