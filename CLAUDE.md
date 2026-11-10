@@ -292,6 +292,7 @@ GEMINI_API_KEY=
 - **LiveKit**：token 裡的 Agent 派送只在房間建立時生效（官方文件：房間已經存在時忽略 token 的派送設定）→ Agent 離開房間後不會自己回來。e2e 用 `RoomServiceClient.removeParticipant` 把 Agent 移出房間（模擬 Agent 停止），再用 `AgentDispatchClient.createDispatch(代碼, "gemini-translator")`（等同 `lk dispatch create --room <代碼> --agent-name gemini-translator`）派回來；派回後約 3 秒 tx 音軌出現、B 自動切回譯音。`TRANSLATOR_AGENT_NAME` 移到 `src/lib/config.ts`（token API 與 e2e 共用）。
 - **e2e**（`tests/e2e/translation.spec.ts`，約 32 秒）：A 用獨立的 Chrome，假麥克風播放 macOS `say -v Meijia`（台灣中文）念的一段話（`fakeAudio.ts` 的 `writeSpokenWav`）；B、C 用設定檔的 Chrome、會前預覽關麥克風、開 `?debug=1`。驗證：B 只訂閱 `tx:A:ja` 且聽得到聲音、A 格子「翻譯自中文」與說話亮框；C 只訂閱 A 原聲；Agent 移出 → B 5 秒內 fallback＋「無法翻譯」＋改訂閱原聲；派回 Agent → 自動切回；A 改日文 → B 聽原聲、標籤消失、Agent 關掉 `tx:A:ja`；B 重新整理再加入仍是日文。新輔助函式：`chooseLanguage`、`turnOffPreJoinMic`、`debugSpeaker`、`removeAgentFromRoom`、`dispatchTranslator`、`agentTrackNames`（`listParticipants` 多回傳 `trackNames`）。
 - 開始這個階段時，前一個對話的 `pnpm run dev`（含舊 Agent）還在跑、佔用 3000 埠；已先停掉，再用 Code 分頁預覽啟動新的。
+- 使用者親自驗收（2026-11-10，Chrome 一般／無痕／訪客三個視窗，只有 A 開麥克風）：6 項都通過。第 5 項用 LiveKit 管理 API 把 Agent 移出會議 → B 改聽原聲並顯示「無法翻譯」；派回後約 2 秒 tx 音軌重新出現、約 6 秒開始有日文譯音，B 自動切回。
 - 檔案（階段 3 新增或大改）：
   | 路徑 | 內容 |
   |---|---|
@@ -311,14 +312,14 @@ GEMINI_API_KEY=
 - 已處理：介面、字型、會前頁選語言、sessionStorage（階段 1、2）；語言清單換成 13 種 BCP-47 並和 translator/ 對齊、刪除 `languages.ts`、`GEMINI_MODEL` 讀環境變數、`echoTargetLanguage` 改 true、router 翻譯 lang＝none 的講者、路由 hook 照「語言規則」改寫並接到會議室（階段 3）。
 
 ## 進度
-目前階段：3（完成，等使用者親自驗收）
+目前階段：4（尚未開始）
 
 | 階段 | 內容 | 狀態 | 完成日 | 備註 |
 |---|---|---|---|---|
 | 0 | 環境與官方範例跑起來 | 完成 | 2026-11-10 | commit `stage 0: base on official example`（上游基準 de69b2e）；自動測試 zh→ja 譯音＋字幕通過；使用者親自驗收通過（2026-11-10） |
 | 1 | Meet 風格介面（靜態畫面） | 完成 | 2026-11-10 | commit `stage 1: static UI`；7 項驗收標準自動檢查通過（72 項互動／截圖檢查、92 個前端單元測試）；1280×800、1920×1080 與 11 張參考截圖並排比對；使用者親自驗收通過（2026-11-10） |
 | 2 | 接上真的視訊 | 完成 | 2026-11-10 | commit `stage 2: real video`；7 項驗收標準自動檢查通過（`pnpm test:e2e` 5 個端對端測試：兩人通話全流程含斷線重連、拒絕權限、token API、加入失敗；116 個前端單元測試）；範例頁面已刪除；使用者親自驗收通過（2026-11-10） |
-| 3 | 語言選擇與 AI 翻譯語音 | 完成 | 2026-11-10 | commit `stage 3: language and AI voice`；6 項驗收標準自動檢查通過（`pnpm test:e2e` 6 個端對端測試，含三人翻譯：B 只聽日文譯音、C 聽原聲、Agent 移出 5 秒內備援＋自動切回、A 改日文、重新整理記住語言；194 個前端、34 個 Agent 單元測試）；echo 實測通過；等使用者親自驗收 |
+| 3 | 語言選擇與 AI 翻譯語音 | 完成 | 2026-11-10 | commit `stage 3: language and AI voice`；6 項驗收標準自動檢查通過（`pnpm test:e2e` 6 個端對端測試，含三人翻譯：B 只聽日文譯音、C 聽原聲、Agent 移出 5 秒內備援＋自動切回、A 改日文、重新整理記住語言；194 個前端、34 個 Agent 單元測試）；echo 實測通過；使用者親自驗收通過（2026-11-10） |
 | 4 | 翻譯字幕 | 未開始 | | |
 | 5 | 穩定性與細節 | 未開始 | | |
 | 6 | 部署上線 | 未開始 | | |
