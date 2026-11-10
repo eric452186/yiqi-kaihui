@@ -11,18 +11,23 @@ import {
 } from "@livekit/components-react";
 import { ConnectionState, RoomEvent, Track } from "livekit-client";
 import { NATIVE_LANG } from "@/lib/config";
-import { useOnlineStatus } from "@/lib/hooks";
+import { useDebugMode, useOnlineStatus } from "@/lib/hooks";
+import { translationChipFor, type TranslationChipState } from "@/lib/listening";
 import { classifyMediaError, type MediaKind } from "@/lib/mediaErrors";
+import { loadPreferredLang, savePreferredLang } from "@/lib/storage";
 import { strings } from "@/lib/strings";
 import type { PreferredLang } from "@/lib/translationLanguages";
 import { CaptionsArea } from "./CaptionsArea";
 import { ControlBar } from "./ControlBar";
+import { DebugPanel } from "./DebugPanel";
 import { DetailsPanel } from "./DetailsPanel";
 import { fakeCaptionsFor } from "./fakeData";
 import { SelfView } from "./ParticipantTile";
 import { ReadyCard } from "./ReadyCard";
 import { RoomNotices, type RoomNotice } from "./RoomNotices";
 import { TranslationPanel } from "./TranslationPanel";
+import { useLangAttribute } from "./useLangAttribute";
+import { useTranslationRouting } from "./useTranslationRouting";
 import { VideoGrid } from "./VideoGrid";
 
 type Panel = "translation" | "details" | null;
@@ -31,11 +36,13 @@ const RECONNECTED_NOTICE_MS = 3000;
 const DEVICE_NOTICE_MS = 8000;
 
 /**
- * 會議室（階段 2：LiveKit 的真實參與者）。
+ * 會議室（LiveKit 的真實參與者）。
  * - 遠端參與者排成格子；翻譯 Agent 是隱藏的參與者，不顯示格子。
  * - 有遠端參與者時自己的畫面在右下角；只有自己時，自己的畫面放大在中間（同 Meet）。
- * - 這個階段大家都聽原聲（RoomAudioRenderer 在 MeetingClient）；語言只存在畫面狀態，
- *   選了語言時字幕區仍是階段 1 的假字幕（階段 3 接上 attributes、階段 4 換成真的字幕）。
+ * - 階段 3：「你偏好的語言」寫進 participant attributes 的 lang 並記在 localStorage；
+ *   聽原聲還是 AI 譯音由 useTranslationRouting 照「語言規則」決定（RoomAudioRenderer 在
+ *   MeetingClient，只播訂閱的聲音）；講者格子顯示「翻譯自Z」或「無法翻譯」；?debug=1 顯示除錯面板。
+ *   選了語言時字幕區仍是階段 1 的假字幕，階段 4 換成真的字幕。
  */
 export function Room({
   code,
@@ -63,7 +70,25 @@ export function Room({
     [remoteParticipants],
   );
 
-  const [lang, setLang] = useState<PreferredLang>(NATIVE_LANG);
+  // 「你偏好的語言」：進會議時套用記住的語言（預設原文），改選時存回 localStorage。
+  // （只在這個畫面出現時讀一次，別的分頁改語言不會影響這場會議。）
+  const [lang, setLang] = useState<PreferredLang>(loadPreferredLang);
+  const changeLang = (next: PreferredLang) => {
+    setLang(next);
+    savePreferredLang(next);
+  };
+  useLangAttribute(lang);
+  const routing = useTranslationRouting(lang);
+  const translationChips = useMemo(() => {
+    const chips = new Map<string, TranslationChipState>();
+    for (const [identity, route] of routing.speakers) {
+      const chip = translationChipFor(route.mode, route.lang);
+      if (chip) chips.set(identity, chip);
+    }
+    return chips;
+  }, [routing]);
+  const debug = useDebugMode();
+
   const [panel, setPanel] = useState<Panel>(null);
   const captions = useMemo(() => fakeCaptionsFor(lang), [lang]);
   const translationOn = lang !== NATIVE_LANG;
@@ -156,14 +181,17 @@ export function Room({
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="relative min-h-0 flex-1 p-4">
-            <VideoGrid participants={alone ? [localParticipant] : people} />
+            <VideoGrid
+              participants={alone ? [localParticipant] : people}
+              translationChips={translationChips}
+            />
             {!alone && <SelfView participant={localParticipant} className="absolute right-4 bottom-4" />}
           </div>
           {translationOn && <CaptionsArea segments={captions} />}
         </div>
 
         {panel === "translation" && (
-          <TranslationPanel lang={lang} onChangeLang={setLang} onClose={() => setPanel(null)} />
+          <TranslationPanel lang={lang} onChangeLang={changeLang} onClose={() => setPanel(null)} />
         )}
         {panel === "details" && (
           <DetailsPanel meetingUrl={meetingUrl} onClose={() => setPanel(null)} />
@@ -188,6 +216,9 @@ export function Room({
 
       <RoomNotices notices={notices} />
       {readyCardOpen && <ReadyCard meetingUrl={meetingUrl} onClose={onCloseReadyCard} />}
+      {debug && (
+        <DebugPanel myLang={lang} me={localParticipant} people={people} routing={routing} />
+      )}
     </div>
   );
 }

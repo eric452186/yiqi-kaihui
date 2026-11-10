@@ -3,6 +3,7 @@
 import type { Participant } from "livekit-client";
 import { computeGridLayout } from "@/lib/gridLayout";
 import { useElementSize } from "@/lib/hooks";
+import type { TranslationChipState } from "@/lib/listening";
 import { ParticipantTile } from "./ParticipantTile";
 
 const GAP = 8;
@@ -11,7 +12,14 @@ const GAP = 8;
  * 視訊格子排列：人數改變時自動重新計算（每格 16:9、盡量大）。
  * 只有 1 格時填滿整個區域（1 位遠端參與者時的大畫面；只有自己在會議裡時是自己的畫面）。
  */
-export function VideoGrid({ participants }: { participants: readonly Participant[] }) {
+export function VideoGrid({
+  participants,
+  translationChips,
+}: {
+  participants: readonly Participant[];
+  /** 每個人格子右上的翻譯標籤（key＝identity；沒有就不顯示）。 */
+  translationChips?: ReadonlyMap<string, TranslationChipState>;
+}) {
   const [ref, size] = useElementSize<HTMLDivElement>();
   const layout = computeGridLayout(participants.length, size.width, size.height, GAP);
 
@@ -31,6 +39,7 @@ export function VideoGrid({ participants }: { participants: readonly Participant
               participant={participant}
               width={layout.tileWidth}
               height={layout.tileHeight}
+              translationChip={translationChips?.get(participant.identity) ?? null}
             />
           ))}
         </div>

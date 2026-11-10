@@ -12,6 +12,7 @@ from config import (
     PARTICIPANT_LANG_ATTR,
     RECONCILE_DEBOUNCE_SEC,
     SESSION_GRACE_SEC,
+    SUPPORTED_LANGS,
 )
 from session import GeminiSession
 
@@ -21,12 +22,22 @@ logger = logging.getLogger("translator.router")
 SessionKey = tuple[str, str]
 
 
+def _is_agent(p: rtc.RemoteParticipant) -> bool:
+    """Agents (e.g. another translator) are never speakers or listeners: their
+    audio is already a translation, and translating it again would loop."""
+    return p.kind == rtc.ParticipantKind.PARTICIPANT_KIND_AGENT
+
+
 class TranslationRouter:
     """Owns the room's translation-session lifecycle.
 
-    Demand model (from grill Q16):
-      A session (S, T) exists iff there is at least one listener with lang == T
-      AND speaker S has an enabled mic track AND S.lang != T.
+    Demand model (from grill Q16, adjusted for CLAUDE.md 語言規則):
+      A session (S, T) exists iff there is at least one human listener with
+      lang == T (T is a supported language, never "none") AND speaker S has an
+      enabled mic track AND S.lang != T. A speaker whose lang is "none"
+      (原文), unset or unknown is translated into every wanted language — the
+      model detects what they actually speak, and with echoTargetLanguage it
+      repeats speech that is already in T.
 
     Mute or last-listener-leaves triggers a SESSION_GRACE_SEC teardown so brief
     coughs/toggles don't thrash Gemini connections.
@@ -76,6 +87,8 @@ class TranslationRouter:
             _pub: rtc.RemoteTrackPublication,
             participant: rtc.RemoteParticipant,
         ) -> None:
+            if _is_agent(participant):
+                return
             if track.kind == rtc.TrackKind.KIND_AUDIO and isinstance(
                 track, rtc.RemoteAudioTrack
             ):
@@ -102,6 +115,8 @@ class TranslationRouter:
 
         # Backfill any participants/tracks already present at startup.
         for p in room.remote_participants.values():
+            if _is_agent(p):
+                continue
             for pub in p.track_publications.values():
                 if (
                     pub.track
@@ -200,27 +215,33 @@ class TranslationRouter:
         return desired
 
     def _listener_target_langs(self) -> set[str]:
-        """Languages any human listener wants (excluding the native sentinel)."""
+        """Supported languages any human listener wants ("none" and unknown
+        values are ignored, so a bad attribute can't open Gemini sessions)."""
         langs: set[str] = set()
         for p in self._room.remote_participants.values():
+            if _is_agent(p):
+                continue
             lang = (p.attributes or {}).get(PARTICIPANT_LANG_ATTR)
-            if lang and lang != NATIVE_LANG:
+            if lang in SUPPORTED_LANGS:
                 langs.add(lang)
         return langs
 
     def _active_speakers(self) -> list[tuple[str, str]]:
-        """List of (identity, lang) for speakers that have an enabled mic track."""
+        """List of (identity, lang) for humans that have an enabled mic track.
+
+        lang is the speaker's supported language, or NATIVE_LANG when they
+        chose "none" (原文) or the attribute is unset/unknown (CLAUDE.md: the
+        default is "none"); such speakers are translated into every target."""
         out: list[tuple[str, str]] = []
         for p in self._room.remote_participants.values():
-            lang = (p.attributes or {}).get(PARTICIPANT_LANG_ATTR)
-            if not lang or lang == NATIVE_LANG:
-                # Without a declared language, we can't safely translate.
+            if _is_agent(p):
                 continue
             if p.identity not in self._speaker_tracks:
                 continue
             if not self._has_unmuted_mic(p):
                 continue
-            out.append((p.identity, lang))
+            lang = (p.attributes or {}).get(PARTICIPANT_LANG_ATTR)
+            out.append((p.identity, lang if lang in SUPPORTED_LANGS else NATIVE_LANG))
         return out
 
     def _has_unmuted_mic(self, p: rtc.RemoteParticipant) -> bool:

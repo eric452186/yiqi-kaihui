@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page } from "@playwright/test";
-import { RoomServiceClient } from "livekit-server-sdk";
+import { AgentDispatchClient, RoomServiceClient } from "livekit-server-sdk";
+import { TRANSLATOR_AGENT_NAME } from "../../src/lib/config";
 
 /** 網址列的會議代碼，例如 /abc-defg-hij。 */
 export const MEETING_PATH = /\/([a-z]{3}-[a-z]{4}-[a-z]{3})$/;
@@ -7,24 +8,93 @@ export const MEETING_PATH = /\/([a-z]{3}-[a-z]{4}-[a-z]{3})$/;
 // ParticipantInfo.Kind.AGENT（@livekit/protocol）：翻譯 Agent 進房時的參與者種類。
 const AGENT_KIND = 4;
 
+let credentials: { host: string; key: string; secret: string } | null = null;
 let roomService: RoomServiceClient | null = null;
+let dispatchService: AgentDispatchClient | null = null;
 
-/** 用根目錄 .env.local 的 LiveKit 金鑰查房間裡的參與者（只在測試程式裡讀，不印出來）。 */
-function getRoomService(): RoomServiceClient {
-  if (!roomService) {
+/** 根目錄 .env.local 的 LiveKit 金鑰（只在測試程式裡讀，不印出來）。 */
+function getCredentials() {
+  if (!credentials) {
     process.loadEnvFile(".env.local");
     const url = process.env.LIVEKIT_URL;
     const key = process.env.LIVEKIT_API_KEY;
     const secret = process.env.LIVEKIT_API_SECRET;
     if (!url || !key || !secret) throw new Error(".env.local 缺少 LiveKit 設定");
-    roomService = new RoomServiceClient(url.replace(/^ws/, "http"), key, secret);
+    credentials = { host: url.replace(/^ws/, "http"), key, secret };
+  }
+  return credentials;
+}
+
+function getRoomService(): RoomServiceClient {
+  if (!roomService) {
+    const { host, key, secret } = getCredentials();
+    roomService = new RoomServiceClient(host, key, secret);
   }
   return roomService;
 }
 
+function getDispatchService(): AgentDispatchClient {
+  if (!dispatchService) {
+    const { host, key, secret } = getCredentials();
+    dispatchService = new AgentDispatchClient(host, key, secret);
+  }
+  return dispatchService;
+}
+
+/** 房間裡的參與者（LiveKit 伺服器的資料），含每個人發布的音軌名稱。 */
 export async function listParticipants(room: string) {
   const participants = await getRoomService().listParticipants(room);
-  return participants.map((p) => ({ identity: p.identity, name: p.name, isAgent: p.kind === AGENT_KIND }));
+  return participants.map((p) => ({
+    identity: p.identity,
+    name: p.name,
+    isAgent: p.kind === AGENT_KIND,
+    trackNames: p.tracks.map((track) => track.name),
+  }));
+}
+
+/** 翻譯 Agent 目前發布的音軌名稱（例如 tx:<講者>:ja）。 */
+export async function agentTrackNames(room: string): Promise<string[]> {
+  return (await listParticipants(room)).filter((p) => p.isAgent).flatMap((p) => p.trackNames);
+}
+
+/** 把翻譯 Agent 移出房間（模擬 Agent 停止運作）；回傳它的 identity。 */
+export async function removeAgentFromRoom(room: string): Promise<string> {
+  const agent = (await listParticipants(room)).find((p) => p.isAgent);
+  if (!agent) throw new Error("房間裡沒有翻譯 Agent");
+  await getRoomService().removeParticipant(room, agent.identity);
+  return agent.identity;
+}
+
+/** 重新派送翻譯 Agent 到房間（token 裡的派送只在房間建立時生效，Agent 離開後要這樣叫回來）。 */
+export async function dispatchTranslator(room: string): Promise<void> {
+  await getDispatchService().createDispatch(room, TRANSLATOR_AGENT_NAME, {
+    metadata: JSON.stringify({ sessionId: room }),
+  });
+}
+
+/** 除錯面板（?debug=1）裡某位講者那一列：data-lang、data-listening、data-track。 */
+export function debugSpeaker(page: Page, identity: string): Locator {
+  return page.locator(`[data-testid="debug-speaker"][data-identity="${identity}"]`);
+}
+
+/** 會議室：打開語音翻譯面板，在「你偏好的語言」選一種語言，再關上面板。 */
+export async function chooseLanguage(page: Page, label: string) {
+  const panel = page.getByRole("complementary", { name: "語音翻譯" });
+  if (!(await panel.isVisible())) await controlButton(page, "語音翻譯").click();
+  await panel.locator('button[aria-haspopup="listbox"]').click();
+  await page.getByRole("option", { name: label, exact: true }).click();
+  await expect(panel.locator('button[aria-haspopup="listbox"]')).toContainText(label);
+  await controlButton(page, "語音翻譯").click();
+  await expect(panel).toHaveCount(0);
+}
+
+/** 會前預覽：把麥克風關掉（同一台電腦只讓說話的人開麥克風）。 */
+export async function turnOffPreJoinMic(page: Page) {
+  const micOff = page.getByRole("button", { name: "開啟麥克風", exact: true });
+  const micOn = page.getByRole("button", { name: "關閉麥克風", exact: true });
+  await expect(micOn.or(micOff)).toBeVisible();
+  if (await micOn.isVisible()) await micOn.click();
+  await expect(micOff).toBeVisible();
 }
 
 /** 遠端參與者的格子（用名字找）。 */

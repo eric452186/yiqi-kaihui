@@ -10,6 +10,7 @@ import {
 import { Track, type Participant } from "livekit-client";
 import { Avatar, avatarTileBackground } from "@/components/ui/Avatar";
 import { Icon } from "@/components/ui/Icon";
+import type { TranslationChipState } from "@/lib/listening";
 import { strings } from "@/lib/strings";
 
 /**
@@ -37,12 +38,13 @@ export function ParticipantTile({
   participant,
   width,
   height,
-  translationLabel = null,
+  translationChip = null,
 }: {
   participant: Participant;
   width: number;
   height: number;
-  translationLabel?: string | null;
+  /** 右上的「翻譯自Z」／「翻譯中」／「無法翻譯」標籤（聽音規則決定）。 */
+  translationChip?: TranslationChipState | null;
 }) {
   const { displayName, camera, micOn, speaking } = useTileState(participant);
   const avatarSize = Math.round(Math.min(160, Math.max(48, height * 0.34)));
@@ -68,7 +70,7 @@ export function ParticipantTile({
       )}
 
       <div className="absolute top-3 right-3 flex items-center gap-2">
-        {translationLabel && <TranslationChip label={translationLabel} />}
+        {translationChip && <TranslationChip chip={translationChip} />}
         {!micOn && <MutedBadge />}
       </div>
 
@@ -123,14 +125,26 @@ function SpeakingRing() {
   );
 }
 
-/** 講者標籤，例如「翻譯自中文」（對應影片的 Translating from English）。 */
-export function TranslationChip({ label }: { label: string }) {
+/**
+ * 講者標籤：正在播他的 AI 譯音時「翻譯自中文」（對應影片的 Translating from English），
+ * 備援時「無法翻譯」（圖示改成和關閉中的麥克風一樣的淺紅底）。
+ */
+export function TranslationChip({ chip }: { chip: TranslationChipState }) {
+  const unavailable = chip.state === "unavailable";
   return (
-    <span className="flex h-8 items-center gap-2 rounded-full bg-chip pr-3 pl-1 text-sm whitespace-nowrap text-on-dark shadow-[0_1px_3px_rgb(0_0_0/0.4)]">
-      <span className="grid size-6 place-items-center rounded-full bg-primary text-white">
+    <span
+      data-testid="translation-chip"
+      data-state={chip.state}
+      className="flex h-8 items-center gap-2 rounded-full bg-chip pr-3 pl-1 text-sm whitespace-nowrap text-on-dark shadow-[0_1px_3px_rgb(0_0_0/0.4)]"
+    >
+      <span
+        className={`grid size-6 place-items-center rounded-full ${
+          unavailable ? "bg-off text-on-off" : "bg-primary text-white"
+        }`}
+      >
         <Icon name="translate" size={16} />
       </span>
-      {label}
+      {chip.label}
     </span>
   );
 }

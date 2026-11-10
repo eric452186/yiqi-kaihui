@@ -22,10 +22,11 @@ from livekit import rtc
 
 from audio import iter_pcm_for_gemini, make_audio_source, push_pcm_to_source
 from config import (
+    ECHO_TARGET_LANGUAGE,
     GEMINI_INPUT_SAMPLE_RATE,
     GEMINI_MAX_FAILURES_BEFORE_LONG_BACKOFF,
-    GEMINI_MODEL,
     GEMINI_RECONNECT_BACKOFF_SEC,
+    gemini_model,
 )
 
 logger = logging.getLogger("translator.session")
@@ -35,6 +36,31 @@ GEMINI_WS_URL = (
     "wss://generativelanguage.googleapis.com/ws/"
     "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
 )
+
+
+def build_setup_payload(target_lang: str) -> dict:
+    """The first WS message — must match the v1beta BidiGenerateContent setup
+    schema. Field names use the exact camelCase the API expects (verified
+    against the previous Node implementation that worked in production).
+
+    The model comes from GEMINI_MODEL and `echoTargetLanguage` is on (see
+    config.py); everything else is unchanged from the upstream example."""
+    return {
+        "setup": {
+            "model": f"models/{gemini_model()}",
+            "outputAudioTranscription": {},
+            "generationConfig": {
+                "responseModalities": ["AUDIO"],
+                "translationConfig": {
+                    "targetLanguageCode": target_lang,
+                    "echoTargetLanguage": ECHO_TARGET_LANGUAGE,
+                },
+            },
+            "realtimeInputConfig": {
+                "automaticActivityDetection": {"disabled": False},
+            },
+        }
+    }
 
 
 class GeminiSession:
@@ -88,7 +114,7 @@ class GeminiSession:
         # Track-level attributes aren't yet exposed in this version of the
         # livekit Python/JS SDKs, so routing is keyed off the track NAME
         # ("tx:<speaker>:<lang>") which the frontend parses. See
-        # src/app/session/[id]/room/useTranslationRouting.ts.
+        # parseTranslationTrackName() in src/lib/listening.ts.
 
         logger.info(
             "started translator track sid=%s name=%s for %s -> %s",
@@ -183,11 +209,16 @@ class GeminiSession:
         async with websockets.connect(
             url, max_size=2**22, ping_interval=20, ping_timeout=20
         ) as ws:
-            await ws.send(json.dumps(self._build_setup_payload()))
+            setup = build_setup_payload(self._target_lang)
+            await ws.send(json.dumps(setup))
+            translation = setup["setup"]["generationConfig"]["translationConfig"]
             logger.info(
-                "Gemini WS connected: %s -> %s, awaiting setupComplete",
+                "Gemini WS connected: %s -> %s (model=%s, echoTargetLanguage=%s), "
+                "awaiting setupComplete",
                 self._speaker_identity,
                 self._target_lang,
+                setup["setup"]["model"],
+                translation["echoTargetLanguage"],
             )
 
             setup_complete = asyncio.Event()
@@ -208,27 +239,6 @@ class GeminiSession:
                 exc = task.exception()
                 if exc is not None:
                     raise exc
-
-    def _build_setup_payload(self) -> dict:
-        """The first WS message — must match the v1beta BidiGenerateContent setup
-        schema. Field names use the exact camelCase the API expects (verified
-        against the previous Node implementation that worked in production)."""
-        return {
-            "setup": {
-                "model": f"models/{GEMINI_MODEL}",
-                "outputAudioTranscription": {},
-                "generationConfig": {
-                    "responseModalities": ["AUDIO"],
-                    "translationConfig": {
-                        "targetLanguageCode": self._target_lang,
-                        "echoTargetLanguage": False,
-                    },
-                },
-                "realtimeInputConfig": {
-                    "automaticActivityDetection": {"disabled": False},
-                },
-            }
-        }
 
     async def _pump_input(
         self,

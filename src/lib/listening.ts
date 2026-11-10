@@ -1,0 +1,190 @@
+import { NATIVE_LANG } from "./config";
+import { strings } from "./strings";
+import {
+  getSourceLanguageLabel,
+  isPreferredLang,
+  type PreferredLang,
+} from "./translationLanguages";
+
+/**
+ * 聽音規則（CLAUDE.md「語言規則」）：每位遠端講者，我聽原聲、聽 AI 譯音，還是改播原聲（備援）。
+ * 這裡都是純函式；useTranslationRouting 依結果訂閱／取消訂閱 LiveKit 音軌（沒訂閱就不會播放）。
+ */
+
+/** 翻譯 Agent 發布的譯音音軌名稱開頭：tx:<講者 identity>:<語言>（translator/src/session.py）。 */
+export const TRANSLATION_TRACK_PREFIX = "tx:";
+
+/** 備援：該翻譯的講者開口後，最多等譯音音軌幾毫秒（CLAUDE.md：5 秒）。 */
+export const FALLBACK_WAIT_MS = 5_000;
+
+export function translationTrackName(speakerIdentity: string, lang: string): string {
+  return `${TRANSLATION_TRACK_PREFIX}${speakerIdentity}:${lang}`;
+}
+
+/** 解析譯音音軌名稱（範例的寫法）；不是譯音音軌時回傳 null。 */
+export function parseTranslationTrackName(
+  name: string,
+): { speakerIdentity: string; targetLang: string } | null {
+  if (!name.startsWith(TRANSLATION_TRACK_PREFIX)) return null;
+  const parts = name.slice(TRANSLATION_TRACK_PREFIX.length).split(":");
+  if (parts.length < 2) return null;
+  // identity 理論上可能有冒號：最後一段是語言，其餘接回去。
+  const targetLang = parts.pop()!;
+  const speakerIdentity = parts.join(":");
+  if (!speakerIdentity || !targetLang) return null;
+  return { speakerIdentity, targetLang };
+}
+
+/**
+ * 我需不需要聽這位講者的 AI 譯音：我選了語言，而且講者的 lang 和我不同。
+ * 講者還沒設定或不認得的 lang 都當成原文（CLAUDE.md：預設 none）。
+ */
+export function needsTranslation(myLang: PreferredLang, speakerLang: string | undefined): boolean {
+  return myLang !== NATIVE_LANG && speakerLang !== myLang;
+}
+
+/**
+ * 我聽某位講者的方式：
+ * - original：聽原聲（我選原文，或講者和我同語言）。
+ * - translation：只播 AI 譯音 tx:<講者>:<我的語言>，不訂閱原聲（背景不留原音）。
+ * - waiting：需要翻譯但還沒有譯音音軌，先什麼都不播；講者開口滿 5 秒仍沒有 → fallback。
+ * - fallback：翻譯 Agent 不在房間，或講者開口 5 秒仍沒有譯音音軌 → 改播原聲、格子顯示「無法翻譯」，
+ *   直到譯音音軌出現才切回 translation。
+ */
+export type ListenMode = "original" | "translation" | "waiting" | "fallback";
+
+export interface RemoteSpeaker {
+  identity: string;
+  /** participant attributes 的 lang（可能還沒設定）。 */
+  lang: string | undefined;
+  /** LiveKit 伺服器判斷的「正在說話」（不訂閱原聲也知道）。 */
+  speaking: boolean;
+}
+
+export interface ListeningInput {
+  myLang: PreferredLang;
+  /** 遠端的人（不含翻譯 Agent，也不含我自己：自己說的話永遠不播）。 */
+  speakers: readonly RemoteSpeaker[];
+  /** 房間裡有沒有翻譯 Agent。 */
+  agentPresent: boolean;
+  /** 翻譯 Agent 已發布的譯音音軌名稱。 */
+  translationTracks: ReadonlySet<string>;
+  /** 上一次算出來的計時：等某條譯音音軌從什麼時候開始（毫秒；key＝譯音音軌名稱）。 */
+  waitStartedAt: ReadonlyMap<string, number>;
+  now: number;
+}
+
+export interface SpeakerListening {
+  mode: ListenMode;
+  /** mode＝translation 時播放的譯音音軌名稱，其他時候是 null。 */
+  trackName: string | null;
+}
+
+export interface ListeningPlan {
+  /** key＝講者 identity。 */
+  speakers: Map<string, SpeakerListening>;
+  /** 下一次計算要帶入的計時（key＝等待中的譯音音軌名稱，所以換語言時自然重新計時）。 */
+  waitStartedAt: Map<string, number>;
+  /** 有講者正在等譯音、還沒滿 5 秒時，這個時間要再算一次；不用時是 null。 */
+  nextCheckAt: number | null;
+}
+
+export function planListening(input: ListeningInput): ListeningPlan {
+  const { myLang, agentPresent, translationTracks, now } = input;
+  const speakers = new Map<string, SpeakerListening>();
+  const waitStartedAt = new Map<string, number>();
+  let nextCheckAt: number | null = null;
+
+  for (const speaker of input.speakers) {
+    if (!needsTranslation(myLang, speaker.lang)) {
+      speakers.set(speaker.identity, { mode: "original", trackName: null });
+      continue;
+    }
+
+    const trackName = translationTrackName(speaker.identity, myLang);
+    if (agentPresent && translationTracks.has(trackName)) {
+      speakers.set(speaker.identity, { mode: "translation", trackName });
+      continue;
+    }
+
+    // 需要翻譯，但沒有譯音音軌。
+    let startedAt = input.waitStartedAt.get(trackName);
+    if (!agentPresent) {
+      // Agent 不在房間：立刻備援。記成「已經等滿」，Agent 回來但譯音還沒出現前也維持備援
+      // （不會從原聲突然變成沒聲音）。
+      startedAt = Math.min(startedAt ?? Number.POSITIVE_INFINITY, now - FALLBACK_WAIT_MS);
+    } else if (startedAt === undefined && speaker.speaking) {
+      // 講者開口才開始計時；之後停頓也不重新計時。
+      startedAt = now;
+    }
+
+    if (startedAt === undefined) {
+      speakers.set(speaker.identity, { mode: "waiting", trackName: null });
+      continue;
+    }
+    waitStartedAt.set(trackName, startedAt);
+    const deadline = startedAt + FALLBACK_WAIT_MS;
+    if (now >= deadline) {
+      speakers.set(speaker.identity, { mode: "fallback", trackName: null });
+    } else {
+      speakers.set(speaker.identity, { mode: "waiting", trackName: null });
+      nextCheckAt = nextCheckAt === null ? deadline : Math.min(nextCheckAt, deadline);
+    }
+  }
+
+  return { speakers, waitStartedAt, nextCheckAt };
+}
+
+export interface RemotePublication {
+  /** 發布這條音軌的參與者。 */
+  ownerIdentity: string;
+  ownerIsAgent: boolean;
+  kind: "audio" | "video";
+  trackName: string;
+}
+
+/** 這條遠端音軌要不要訂閱（沒訂閱就不會播放，也不佔頻寬）。 */
+export function shouldSubscribe(
+  publication: RemotePublication,
+  speakers: ReadonlyMap<string, SpeakerListening>,
+): boolean {
+  if (publication.ownerIsAgent) {
+    // 翻譯 Agent：只訂閱我正在聽的那一條譯音；別的語言、我自己說話的譯音都不訂閱。
+    if (publication.kind !== "audio") return false;
+    const parsed = parseTranslationTrackName(publication.trackName);
+    if (!parsed) return false;
+    const listening = speakers.get(parsed.speakerIdentity);
+    return listening?.mode === "translation" && listening.trackName === publication.trackName;
+  }
+  // 人：鏡頭畫面一律訂閱；聲音（原聲）只在聽原聲或備援時訂閱。
+  if (publication.kind === "video") return true;
+  const mode = speakers.get(publication.ownerIdentity)?.mode;
+  return mode === "original" || mode === "fallback";
+}
+
+export interface TranslationChipState {
+  state: "translating" | "unavailable";
+  label: string;
+}
+
+/**
+ * 講者格子右上的膠囊標籤：正在播他的 AI 譯音時「翻譯自Z」（不知道 Z 時「翻譯中」），備援時「無法翻譯」。
+ * 階段 3 的 Z＝講者自己選的語言（lang 也代表他平常說的語言）；講者選原文或不認得的值 →「翻譯中」。
+ */
+export function translationChipFor(
+  mode: ListenMode | undefined,
+  speakerLang: string | undefined,
+): TranslationChipState | null {
+  if (mode === "fallback") {
+    return { state: "unavailable", label: strings.room.translationUnavailable };
+  }
+  if (mode !== "translation") return null;
+  const source =
+    isPreferredLang(speakerLang) && speakerLang !== NATIVE_LANG
+      ? getSourceLanguageLabel(speakerLang)
+      : null;
+  return {
+    state: "translating",
+    label: source ? strings.room.translatedFrom(source) : strings.room.translating,
+  };
+}

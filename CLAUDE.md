@@ -53,7 +53,7 @@ lang 同時代表「我要聽的語言」與「我平常說的語言」；講者
 - `translationConfig.echoTargetLanguage = true`：講者臨時改說聽者的語言時，AI 會照念一次，聽者不會聽到空白。
 - 原文語言 Z＝Live Translate 輸入轉錄偵測到的語言；沒有時名字列只顯示名字。
 - 備援：該翻譯的講者在說話、但 5 秒內沒有對應的 tx 音軌，或 Agent 不在房間 → 改播原聲，格子顯示「無法翻譯」；tx 音軌出現後自動切回。
-- 正在播某講者的 AI 譯音時，他的格子右上顯示「翻譯自Z」（不知道 Z 時顯示「翻譯中」），對應影片的 Translating from English。
+- 正在播某講者的 AI 譯音時，他的格子右上顯示「翻譯自Z」（不知道 Z 時顯示「翻譯中」），對應影片的 Translating from English。（階段 3 還沒有語言偵測，Z 先用講者自己選的 lang：講者選原文時顯示「翻譯中」；階段 4 開啟輸入轉錄後改用偵測結果。）
 - 每場最多 8 人（沿用範例）。
 - 已知限制（官方文件）：譯音的聲音可能不穩，例如長時間停頓後聲音改變、性別判錯、多人快速對話時只用一種聲音。
 
@@ -116,17 +116,17 @@ GEMINI_API_KEY=
 ### 常用指令
 在專案根目錄執行（階段 0 實測確認，2026-11-10）：
 
-| 用途 | 指令 | 最近結果（階段 2，2026-11-10） |
+| 用途 | 指令 | 最近結果（階段 3，2026-11-10） |
 |---|---|---|
 | 安裝兩邊套件、建立 .env.local 範本 | `pnpm run setup`（已有的 .env.local 不會被覆蓋） | 正常（階段 0） |
 | 同時跑網站＋翻譯 Agent | `pnpm run dev`（http://localhost:3000；Code 分頁預覽用 `.claude/launch.json` 的 `dev`） | 正常 |
 | 只跑網站／只跑 Agent | `pnpm run dev:web`／`pnpm run dev:agent` | — |
 | 建置網站 | `pnpm run build` | 通過 |
-| 網站 lint | `pnpm run lint` | 0 個錯誤（範例的 3 個錯誤隨範例頁面刪除） |
-| 前端單元測試（Vitest，只測 `src/**/*.test.ts` 的純函式） | `pnpm test` | 116 passed |
-| 端對端測試（Playwright＋本機 Chrome 假鏡頭／假麥克風，`tests/e2e`；連真的 LiveKit Cloud，網站沒在跑時自動 `pnpm run dev`） | `pnpm test:e2e` | 5 passed（約 45 秒） |
-| Agent 單元測試 | `cd translator && uv run pytest` | 11 passed |
-| Agent lint／排版 | `cd translator && uv run ruff check`／`uv run ruff format` | 範例原有 4 個錯誤（見已知問題） |
+| 網站 lint | `pnpm run lint` | 0 個錯誤 |
+| 前端單元測試（Vitest，只測 `src/**/*.test.ts` 的純函式） | `pnpm test` | 194 passed |
+| 端對端測試（Playwright＋本機 Chrome 假鏡頭／假麥克風，`tests/e2e`；連真的 LiveKit Cloud、本機 Agent 與 Gemini，網站沒在跑時自動 `pnpm run dev`） | `pnpm test:e2e` | 6 passed（約 1.3 分鐘） |
+| Agent 單元測試 | `cd translator && uv run pytest` | 34 passed |
+| Agent lint／排版 | `cd translator && uv run ruff check`／`uv run ruff format` | 0 個錯誤（範例原有的 4 個已在階段 3 修掉）／已排版 |
 | 部署 Agent（階段 6） | `cd translator && lk agent create --secrets-file .env.local .`（第一次），之後 `lk agent deploy` | 尚未執行 |
 
 注意：Next.js 16 同一個資料夾只能有一個 `next dev`（鎖檔 `.next/dev/lock`）；開新的開發伺服器前要先停掉舊的（例如前一個對話留下的）。`next build` 可以和 `next dev` 同時跑。
@@ -171,7 +171,7 @@ GEMINI_API_KEY=
 - translator/AGENTS.md 與 translator/.claude/skills/livekit-agents/：LiveKit Agents 開發指引，建議用 `lk docs search`／`lk docs get-page` 查最新文件。
 
 ### 範例檔案結構
-階段 1 起，範例原本的 `src/app/layout.tsx`、`globals.css`、`page.tsx` 搬到 `src/app/session/`。**階段 2 已刪除整個 `src/app/session/`**（網址 `/session/...` 現在顯示「請檢查會議代碼」），只留下 `useTranslationRouting.ts`（階段 3 用）與 `CaptionsSidebar.tsx`（階段 4 參考）搬到 `src/components/room/example/`，內容沒改。下表是範例原本的結構（`git show de69b2e` 可看原檔）。
+階段 1 起，範例原本的 `src/app/layout.tsx`、`globals.css`、`page.tsx` 搬到 `src/app/session/`。**階段 2 已刪除整個 `src/app/session/`**（網址 `/session/...` 現在顯示「請檢查會議代碼」），只留下 `useTranslationRouting.ts`（階段 3 用）與 `CaptionsSidebar.tsx`（階段 4 參考）搬到 `src/components/room/example/`。**階段 3 已把路由 hook 改寫成 `src/components/room/useTranslationRouting.ts`**（判斷在 `src/lib/listening.ts`），刪除範例的 `src/lib/languages.ts`；`example/` 只剩 `CaptionsSidebar.tsx`（只改了語言名稱的 import）。下表是範例原本的結構（`git show de69b2e` 可看原檔）。
 
 | 路徑 | 內容 |
 |---|---|
@@ -192,7 +192,7 @@ GEMINI_API_KEY=
 | `Dockerfile`、`translator/Dockerfile` | 網站（node:22-slim、standalone）、Agent（uv＋Python 3.13，`uv run src/agent.py start`） |
 
 ### 屬性、常數與命名（範例）
-- participant attribute `lang`；原文＝`"none"`。Agent 名稱 `gemini-translator`（token route 的 `TRANSLATOR_AGENT_NAME` 與 agent.py 必須一致）。
+- participant attribute `lang`；原文＝`"none"`。Agent 名稱 `gemini-translator`（`src/lib/config.ts` 的 `TRANSLATOR_AGENT_NAME`（階段 3 從 token route 搬過去）與 agent.py 必須一致）。
 - token：TTL 4 小時；權限 roomJoin、canPublish、canPublishData、canSubscribe、canUpdateOwnMetadata；RoomConfiguration：派送 gemini-translator（metadata `{sessionId}`）、emptyTimeout 60 秒、departureTimeout 30 秒、maxParticipants 8。
 - 範例的 identity＝`peer-<8 碼>`、房間名＝網址的 UUID（階段 2 起改成：identity＝伺服器產生的 UUID、房間名＝會議代碼）。
 - 譯音音軌：名稱 `tx:<講者 identity>:<lang>`、source＝microphone；前端靠名稱解析（最後一段是語言）。
@@ -265,24 +265,60 @@ GEMINI_API_KEY=
   | `src/lib/tokenRequest.ts`、`mediaPrefs.ts`、`mediaErrors.ts`、`devices.ts` | 純函式（都有單元測試） |
   | `playwright.config.ts`、`tests/e2e/` | e2e：兩人通話（會前預覽、切換裝置、準備就緒卡片與複製、互相看到聽到、Agent 不顯示、靜音／亮框、鏡頭關閉、詳細資料複製、斷線重連、掛斷、格子消失、重新加入、返回主畫面）、拒絕權限、token API、加入失敗 |
 
+### 語言與 AI 翻譯語音（階段 3，2026-11-10）
+- **Live Translate 官方文件（2026-11-10 讀）**：
+  - `generationConfig.translationConfig`：`targetLanguageCode`（BCP-47，預設 en）、`echoTargetLanguage`（預設 false；true＝輸入已經是目標語言時照念，false＝不出聲）。階段 3 改成 true。
+  - 13 種語言代碼都在官方清單（zh-Hant、zh-Hans、pt-BR…；官方共 70 多種，另有 pt-PT、no／nb 等）。
+  - 轉錄：官方範例把 `inputAudioTranscription`／`outputAudioTranscription` 放在 `generationConfig` 裡；範例程式把 `outputAudioTranscription` 放在 setup 最外層，實測照樣有譯文（階段 4 開輸入轉錄時要實測放哪裡）。偵測到的語言在 `serverContent.inputTranscription.languageCode`（`outputTranscription` 也有 `languageCode`）→ 階段 4 的 source_lang 來源。
+  - 音訊：輸入 16 kHz、輸出 24 kHz、16-bit PCM；官方建議每次送 100 ms。範例每 10 ms 送一則（log：0.5 秒 50 則）→ 見已知問題。
+  - 已知限制（官方）：聲音可能不穩（長停頓後改變、性別判錯、多人快速對話只用一種聲音）；語言偵測遇到重口音、相近語言（西班牙文／葡萄牙文）、快速切換時不準（只影響輸入轉錄）；背景噪音不一定都濾掉；開 echo 時，輸入已是目標語言的部分可能被背景聲音干擾。
+- **Agent（translator/）**：
+  - 模型：`config.gemini_model()` 在建立 Gemini 連線時才讀 `GEMINI_MODEL`（空白或沒填 → `gemini-3.5-live-translate-preview`）。不能在 config.py 載入時讀：agent.py 是 import 完才 `load_dotenv(".env.local")`。
+  - setup 訊息抽成 `session.build_setup_payload(target_lang)`；連上 Gemini 的 log 印出 `(model=models/gemini-3.5-live-translate-preview, echoTargetLanguage=True)`；房間開始時 log `translation router ready for room=… (model=…)`。
+  - `config.SUPPORTED_LANGS`＝13 種（和前端同順序；前端單元測試直接讀 config.py 比對）。
+  - router：講者 lang＝none、沒設定、不認得 → 翻成所有聽者要的語言（Gemini 自動偵測，echo 讓講者其實說聽者的語言時照念）；聽者只算清單內的語言；**Agent 參與者（kind＝AGENT）不當講者也不當聽者**（避免兩個 Agent 互翻對方的譯音）。開 session 的條件、250 ms debounce、10 秒寬限、講者離開立即關照範例。
+  - 實測（A 繁中說中文 → B 日文）：Gemini setup 約 0.2–0.3 秒；開始送音訊約 3 秒後出現第一段日文譯文與譯音；A 改選日文後約 10–11 秒（寬限＋debounce）關掉 `tx:A:ja`。
+  - echo 實測（暫存腳本，沒進專案）：A 的 lang＝繁體中文、改說日文 → B（日文）照樣收到 AI 聲音（音量峰值 0.28），Agent log 的譯文是日文原句（「新製品の発売計画」）。
+- **前端**：
+  - 語言清單只有 `src/lib/translationLanguages.ts`（`isPreferredLang`、`parsePreferredLang`：不認得 → 原文）。
+  - 記住語言：localStorage `yiqi.lang`；會議室畫面出現時讀一次（`useState(loadPreferredLang)`），面板改選時存回。別的分頁改語言不影響進行中的會議。
+  - 寫入 attributes：`useLangAttribute` 在進房、改語言、重新連線（Reconnected）後呼叫 `localParticipant.setAttributes({ lang })`；每次都送（不先比對本地值，避免連續改兩次時漏送）。lang 沒有放進 token（token API 不變）。
+  - **連線改成 `autoSubscribe: false`**（connectToMeeting.ts）：訂閱全由 `useTranslationRouting` 決定 —— 人的鏡頭一律訂閱；講者原聲只在 original／fallback 訂閱；Agent 的 tx 音軌只訂閱「我正在聽的那一條」；自己說話的 tx 永遠不訂閱。`RoomAudioRenderer` 只播已訂閱的聲音，所以不訂閱＝不播。用 `publication.isDesired`（不自動訂閱時一開始是 false）判斷要不要送訂閱請求。
+  - 聽音規則（`src/lib/listening.ts` 的 `planListening`）：original／translation／waiting／fallback 四種狀態。Agent 不在 → 立刻 fallback；Agent 在但沒有 tx → 講者開口（`participant.isSpeaking`）開始計時，滿 5 秒 fallback；停頓不重新計時；fallback 維持到 tx 出現（Agent 回來但 tx 還沒出現時也維持原聲）；計時以「要等的那條 tx 名稱」為 key，換語言自然重來。
+  - **不訂閱講者原聲也有說話亮框**：LiveKit 的「誰在說話」是伺服器算的（SpeakersChanged）；e2e 確認 B 只訂閱 tx 時，A 的格子仍有亮框。
+  - 講者標籤 `TranslationChip`（`data-testid="translation-chip"`、`data-state="translating|unavailable"`）：translation 時「翻譯自Z」（Z＝講者 lang 的原文語言名稱；講者選原文或不認得 →「翻譯中」），fallback 時「無法翻譯」（圖示淺紅底）；waiting、original 不顯示。標籤文字前面有圖示字型的 ligature（例如 `translate`），測試用 `toContainText`。
+  - 路由 store 用 `useSyncExternalStore`（訂閱房間事件時才套用訂閱，不在 render 裡做副作用）；監聽 ParticipantConnected／Disconnected、ParticipantAttributesChanged、TrackPublished／Unpublished／Subscribed／Unsubscribed／SubscriptionFailed、ActiveSpeakersChanged、ConnectionStateChanged、Reconnected；等譯音時用 setTimeout 到 5 秒再算一次。
+  - 除錯面板（`?debug=1`，`src/components/room/DebugPanel.tsx`，左上角、不擋滑鼠）：我的 lang、Agent 在不在、每個人的 lang 與「我聽：原聲／tx:…／等待譯音（不播放）／原聲（無法翻譯）」、實際訂閱的聲音。測試用屬性：面板 `data-subscribed-audio`（tx 名稱或 `mic:<identity>`，逗號分隔）、`data-agent-present`；每列 `data-testid="debug-speaker"`、`data-identity`、`data-lang`、`data-listening`、`data-track`。
+- **LiveKit**：token 裡的 Agent 派送只在房間建立時生效（官方文件：房間已經存在時忽略 token 的派送設定）→ Agent 離開房間後不會自己回來。e2e 用 `RoomServiceClient.removeParticipant` 把 Agent 移出房間（模擬 Agent 停止），再用 `AgentDispatchClient.createDispatch(代碼, "gemini-translator")`（等同 `lk dispatch create --room <代碼> --agent-name gemini-translator`）派回來；派回後約 3 秒 tx 音軌出現、B 自動切回譯音。`TRANSLATOR_AGENT_NAME` 移到 `src/lib/config.ts`（token API 與 e2e 共用）。
+- **e2e**（`tests/e2e/translation.spec.ts`，約 32 秒）：A 用獨立的 Chrome，假麥克風播放 macOS `say -v Meijia`（台灣中文）念的一段話（`fakeAudio.ts` 的 `writeSpokenWav`）；B、C 用設定檔的 Chrome、會前預覽關麥克風、開 `?debug=1`。驗證：B 只訂閱 `tx:A:ja` 且聽得到聲音、A 格子「翻譯自中文」與說話亮框；C 只訂閱 A 原聲；Agent 移出 → B 5 秒內 fallback＋「無法翻譯」＋改訂閱原聲；派回 Agent → 自動切回；A 改日文 → B 聽原聲、標籤消失、Agent 關掉 `tx:A:ja`；B 重新整理再加入仍是日文。新輔助函式：`chooseLanguage`、`turnOffPreJoinMic`、`debugSpeaker`、`removeAgentFromRoom`、`dispatchTranslator`、`agentTrackNames`（`listParticipants` 多回傳 `trackNames`）。
+- 開始這個階段時，前一個對話的 `pnpm run dev`（含舊 Agent）還在跑、佔用 3000 埠；已先停掉，再用 Code 分頁預覽啟動新的。
+- 檔案（階段 3 新增或大改）：
+  | 路徑 | 內容 |
+  |---|---|
+  | `src/lib/listening.ts`（＋test） | 聽音規則、訂閱判斷、講者標籤、tx 名稱解析（純函式） |
+  | `src/components/room/useTranslationRouting.ts` | 改寫範例的路由 hook：房間事件 → 聽音規則 → 套用訂閱，提供標籤與除錯面板用的狀態 |
+  | `src/components/room/useLangAttribute.ts` | 把 lang 寫進 participant attributes |
+  | `src/components/room/DebugPanel.tsx` | `?debug=1` 除錯面板 |
+  | `src/components/room/Room.tsx`、`VideoGrid.tsx`、`ParticipantTile.tsx` | 接上語言、路由、講者標籤 |
+  | `src/components/meeting/connectToMeeting.ts` | `autoSubscribe: false` |
+  | `src/lib/translationLanguages.ts`、`storage.ts`、`hooks.ts`（`useDebugMode`）、`strings.ts`、`config.ts` | 語言清單、`yiqi.lang`、除錯模式、文字、Agent 名稱 |
+  | `translator/src/config.py`、`session.py`、`router.py`、`agent.py` | 模型讀環境變數、echo＝true、語言清單、router 規則 |
+  | `translator/tests/test_router.py`、`test_session.py` | Agent 單元測試 |
+  | `tests/e2e/translation.spec.ts`、`helpers.ts`、`fakeAudio.ts` | 三人翻譯端對端測試 |
+
 ### 範例和本規格的差異（留給之後的階段）
-- 語言清單 16 種、代碼 zh／pt → 階段 3 換成本規格的 13 種 BCP-47（zh-Hant、zh-Hans、pt-BR…）。
-- `GEMINI_MODEL` 寫死在 translator/src/config.py、`echoTargetLanguage: false` → 階段 3 改讀環境變數、改成 true。
-- router 不翻譯 lang＝none 的講者（程式註解：語言不明就不翻），範例前端這時又會取消訂閱原聲，所以「聽者 X、講者 none」會完全聽不到；本規格要聽到 AI 譯音 → 階段 3 處理。
 - 字幕沒有 `source_lang`、沒開 inputAudioTranscription → 階段 4。
-- 介面英文、字型 Instrument Serif／DM Sans／DM Mono、會前頁選語言、sessionStorage → 階段 1 做好新的 Meet 風格介面，階段 2 接上真的視訊並刪除範例頁面（已完成）。
-- 新介面的語言清單在 `src/lib/translationLanguages.ts`；`src/lib/languages.ts`（範例的 16 種）現在只剩範例保留的 `CaptionsSidebar.tsx` 在用 → 階段 3 合併成一份，並和 translator/ 對齊。
-- 範例的 `useTranslationRouting`（`src/components/room/example/`）在階段 2 沒有接上（大家都聽原聲）→ 階段 3 照「語言規則」改寫後接到會議室。
+- 已處理：介面、字型、會前頁選語言、sessionStorage（階段 1、2）；語言清單換成 13 種 BCP-47 並和 translator/ 對齊、刪除 `languages.ts`、`GEMINI_MODEL` 讀環境變數、`echoTargetLanguage` 改 true、router 翻譯 lang＝none 的講者、路由 hook 照「語言規則」改寫並接到會議室（階段 3）。
 
 ## 進度
-目前階段：3（尚未開始）
+目前階段：3（完成，等使用者親自驗收）
 
 | 階段 | 內容 | 狀態 | 完成日 | 備註 |
 |---|---|---|---|---|
 | 0 | 環境與官方範例跑起來 | 完成 | 2026-11-10 | commit `stage 0: base on official example`（上游基準 de69b2e）；自動測試 zh→ja 譯音＋字幕通過；使用者親自驗收通過（2026-11-10） |
 | 1 | Meet 風格介面（靜態畫面） | 完成 | 2026-11-10 | commit `stage 1: static UI`；7 項驗收標準自動檢查通過（72 項互動／截圖檢查、92 個前端單元測試）；1280×800、1920×1080 與 11 張參考截圖並排比對；使用者親自驗收通過（2026-11-10） |
 | 2 | 接上真的視訊 | 完成 | 2026-11-10 | commit `stage 2: real video`；7 項驗收標準自動檢查通過（`pnpm test:e2e` 5 個端對端測試：兩人通話全流程含斷線重連、拒絕權限、token API、加入失敗；116 個前端單元測試）；範例頁面已刪除；使用者親自驗收通過（2026-11-10） |
-| 3 | 語言選擇與 AI 翻譯語音 | 未開始 | | |
+| 3 | 語言選擇與 AI 翻譯語音 | 完成 | 2026-11-10 | commit `stage 3: language and AI voice`；6 項驗收標準自動檢查通過（`pnpm test:e2e` 6 個端對端測試，含三人翻譯：B 只聽日文譯音、C 聽原聲、Agent 移出 5 秒內備援＋自動切回、A 改日文、重新整理記住語言；194 個前端、34 個 Agent 單元測試）；echo 實測通過；等使用者親自驗收 |
 | 4 | 翻譯字幕 | 未開始 | | |
 | 5 | 穩定性與細節 | 未開始 | | |
 | 6 | 部署上線 | 未開始 | | |
@@ -320,14 +356,30 @@ GEMINI_API_KEY=
 - 2026-11-10（階段 2）：語音翻譯面板維持階段 1 的樣子（選的語言只存在畫面、字幕區仍是假字幕、不顯示「翻譯自Z」），階段 3 接上 attributes 與譯音、階段 4 換成真的字幕。
 - 2026-11-10（階段 2）：範例保留的翻譯路由 hook 與字幕側欄搬到 `src/components/room/example/`（內容沒改）；移除用不到的 @livekit/components-styles。
 - 2026-11-10（階段 2）：端對端測試用 @playwright/test＋本機的 Google Chrome（不下載瀏覽器），連真的 LiveKit Cloud 與本機 Agent，放在 `tests/e2e`，指令 `pnpm test:e2e`。
+- 2026-11-10（階段 3，計畫經使用者核准）：「翻譯自Z」的 Z 先用講者自己選的 lang（A 選繁體中文 →「翻譯自中文」；講者選原文或不認得 →「翻譯中」）；偵測講者實際說的語言要開輸入轉錄，屬於階段 4，到時改用偵測結果。
+- 2026-11-10（階段 3，計畫經使用者核准）：字幕區照原計畫維持階段 1 的假字幕，階段 4 才換成真字幕。
+- 2026-11-10（階段 3）：連線關掉自動訂閱（`autoSubscribe: false`），要聽哪條聲音全由聽音規則決定：自動訂閱會先收到所有聲音再取消，可能漏出原聲，也會先收到所有語言的 tx 音軌。
+- 2026-11-10（階段 3）：Agent 的 router：講者 lang＝none、沒設定或不認得都當原文，翻成所有聽者要的語言（規格「聽者 X、講者原文 → AI 譯音」）；聽者只算支援語言清單內的值（壞值不會開 Gemini 連線）；忽略其他 Agent（避免互翻）。
+- 2026-11-10（階段 3）：備援細節：Agent 不在房間 → 立刻改播原聲；Agent 在但沒有 tx → 從講者開口算 5 秒（停頓不重算）；備援維持到 tx 出現才切回；換語言重新計時。等譯音的那幾秒不播任何聲音、也不顯示標籤（標籤只在「正在播 AI 譯音」與「無法翻譯」時出現）。
+- 2026-11-10（階段 3）：lang 在進房後用 `setAttributes` 寫入（照範例，不放進 token），改語言、重新連線後再寫一次；會議室畫面出現時讀一次記住的語言，別的分頁改語言不影響進行中的會議。
+- 2026-11-10（階段 3）：驗收「暫停翻譯 Agent」的做法：用 LiveKit 的管理 API／`lk` 指令把 Agent 移出那場會議（效果等同 Agent 停止，網站與其他會議不受影響），之後用 `lk dispatch create` 派回來，看自動切回。
+- 2026-11-10（階段 3）：「無法翻譯」標籤沿用「翻譯自Z」的膠囊樣式，圖示改成淺紅底（和關閉中的麥克風同色系）；不新增圖示。
+- 2026-11-10（階段 3）：e2e 的說話者用 macOS `say` 合成的中文語音（獨立 Chrome 的假麥克風），會用到少量 Gemini 免費額度。
 
 ## 已知問題
-- 範例原有的 lint 錯誤：`uv run ruff check` 有 4 個（tests/test_router.py 未使用的 noqa 與變數，階段 3 改 router 測試時一起處理）；pytest 正常。網站的 3 個 lint 錯誤已隨範例頁面刪除（`pnpm run lint` 0 個錯誤）。
+- 翻譯 Agent 離開房間後（被移出、程式重啟），這場會議不會自己找回 Agent（token 的派送只在房間建立時生效）：要等大家都離開、房間關閉後重新開始，或用 `lk dispatch create --room <代碼> --agent-name gemini-translator` 派回 → 階段 5 評估要不要自動補派送。
+- tx 音軌在 Gemini 連線出錯時仍然存在（範例先發布音軌再連 Gemini，失敗就退避重試），這時聽者聽到的是沒聲音、不會走備援 → 階段 5「額度用完或金鑰錯誤時停止該組翻譯」處理。
+- Agent 程式當掉（不是正常結束）時，LiveKit 可能還會保留它一段時間，tx 音軌還在但沒聲音，備援要等伺服器把它移除才會啟動（沒有實測時間）→ 階段 5。
+- 範例每 10 ms 就送一則音訊給 Gemini（每條翻譯每秒 100 則 WebSocket 訊息），官方建議每次送 100 ms → 階段 5 評估。
+- 會議剛開始、翻譯 Agent 還沒進房的 2–5 秒內就加入並選了語言的人，會短暫看到「無法翻譯」並聽原聲（符合規則：Agent 不在房間），Agent 的 tx 出現後自動切回。
+- 同一個 Chrome 設定檔的視窗共用 localStorage（記住的名字與語言）；三人測試請用一般視窗、無痕視窗、訪客視窗各一個。
+- 階段 3 的字幕區仍是假字幕（內容不是真的對話），階段 4 換成真字幕。
+- 開 echo（`echoTargetLanguage: true`）時，講者說的已經是目標語言的部分，背景噪音可能讓譯音有雜音（官方已知限制）。
 - 每場最多 8 人的上限（token 的 RoomConfiguration，沿用範例）在 LiveKit Cloud 實測沒有擋人（見「已確認的細節」階段 2），「這場會議已滿」的提示也還沒真的出現過 → 階段 5 安全／穩定性檢查時確認，必要時在 token API 先查房間人數。
 - 網路「看起來連著但其實不通」（例如 Wi-Fi 有連上但沒有網路）時，瀏覽器不會發出 offline 事件，要等 LiveKit 約 15 秒後才顯示「正在重新連線」→ 階段 5 處理網路中斷時再改善。
 - 會前預覽沒有麥克風音量指示（規格沒有），要確認麥克風有沒有收到聲音，請進會議後由另一個視窗聽。
 - Code 分頁的預覽窗格不允許使用鏡頭／麥克風，在那裡只會看到「無法使用鏡頭和麥克風」的說明；親自測試請用自己的 Chrome。
-- `pnpm test:e2e` 會連真的 LiveKit Cloud 並派送本機 Agent，每跑一次約用掉幾分鐘的免費參與者分鐘數（不會用到 Gemini）。
+- `pnpm test:e2e` 會連真的 LiveKit Cloud 並派送本機 Agent，每跑一次約用掉幾分鐘的免費參與者分鐘數；階段 3 的翻譯測試另外用到約 1 分鐘的 Gemini 翻譯（免費額度）。
 - 圖示字型從 Google Fonts 載入：網路很慢時，圖示會先空白一下（最多約 3 秒）才出現。
 - Agent 把 Gemini 金鑰放在 WebSocket 網址的 `?key=`；萬一錯誤訊息帶出網址，金鑰可能出現在 log（工作規則 4）。階段 5 安全檢查時確認，必要時改用 header 傳金鑰。
 - `pnpm install` 會提示「Ignored build scripts: unrs-resolver」（pnpm 10 預設擋套件的安裝腳本），目前 lint 與 build 不受影響。

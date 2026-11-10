@@ -5,7 +5,7 @@ import {
   RoomConfiguration,
   RoomAgentDispatch,
 } from "livekit-server-sdk";
-import { MAX_PARTICIPANTS } from "@/lib/config";
+import { MAX_PARTICIPANTS, TRANSLATOR_AGENT_NAME } from "@/lib/config";
 import { parseTokenRequest } from "@/lib/tokenRequest";
 
 // 範例的 token API，依 CLAUDE.md「LiveKit 約定」調整（階段 2）：
@@ -16,10 +16,8 @@ import { parseTokenRequest } from "@/lib/tokenRequest";
 const SESSION_TTL_SECONDS = 4 * 60 * 60; // 4h hard cap per grill Q21
 const EMPTY_ROOM_TIMEOUT = 60; // close empty rooms after 60s
 const DEPARTURE_TIMEOUT = 30; // close after last person leaves
-// Must match agent_name in translator/src/agent.py. Using "gemini-translator"
-// instead of the generic "translator" to avoid colliding with stale Cloud
-// Agents that may already be registered under "translator".
-const TRANSLATOR_AGENT_NAME = "gemini-translator";
+// TRANSLATOR_AGENT_NAME（src/lib/config.ts）must match agent_name in
+// translator/src/agent.py.
 
 export async function POST(req: NextRequest) {
   let body: unknown;

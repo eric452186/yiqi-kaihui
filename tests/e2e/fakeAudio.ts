@@ -1,6 +1,25 @@
+import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+/**
+ * 用 macOS 內建的語音（say 指令）把一段話念成聲音檔，給 Chrome 假麥克風播放（播完會重播），
+ * 讓翻譯 Agent 有真的語音可以翻（階段 3 的翻譯測試；例如 Meijia＝台灣中文、Kyoko＝日文）。
+ */
+export function writeSpokenWav(text: string, voice: string, fileName: string): string {
+  const file = join(tmpdir(), fileName);
+  execFileSync("say", [
+    "-v",
+    voice,
+    "--file-format=WAVE",
+    "--data-format=LEI16@48000",
+    "-o",
+    file,
+    text,
+  ]);
+  return file;
+}
 
 /**
  * 給 Chrome 假麥克風用的聲音檔（--use-file-for-fake-audio-capture，播完會重播）。

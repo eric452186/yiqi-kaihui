@@ -53,7 +53,9 @@ export async function connectToMeeting(code: string, settings: JoinSettings): Pr
   });
 
   try {
-    await room.connect(serverUrl, token);
+    // 不自動訂閱：要聽哪些聲音（講者原聲或某條 AI 譯音）由會議室的 useTranslationRouting 依
+    // CLAUDE.md「語言規則」決定，鏡頭畫面也由它訂閱。自動訂閱會先收到所有聲音再取消，可能漏出原聲。
+    await room.connect(serverUrl, token, { autoSubscribe: false });
   } catch (error) {
     await room.disconnect();
     throw error;

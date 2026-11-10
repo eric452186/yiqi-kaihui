@@ -82,6 +82,21 @@ export function useOrigin(): string {
   return useSyncExternalStore(subscribeNothing, getOrigin, getServerOrigin);
 }
 
+// ── 除錯模式（網址加 ?debug=1）─────────────────────────────
+
+function getDebugMode(): boolean {
+  return new URLSearchParams(window.location.search).get("debug") === "1";
+}
+
+function getServerDebugMode(): boolean {
+  return false;
+}
+
+/** 網址有 ?debug=1 時才顯示除錯面板（開發用，不算功能）。 */
+export function useDebugMode(): boolean {
+  return useSyncExternalStore(subscribeNothing, getDebugMode, getServerDebugMode);
+}
+
 // ── 記住的名字 ───────────────────────────────────────────
 
 function subscribeStorage(onChange: () => void) {

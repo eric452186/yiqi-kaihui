@@ -1,4 +1,5 @@
 import { parseMediaPrefs, serializeMediaPrefs, type MediaPrefs } from "./mediaPrefs";
+import { parsePreferredLang, type PreferredLang } from "./translationLanguages";
 
 /**
  * 瀏覽器儲存（localStorage／sessionStorage）。所有 key 集中在這裡。
@@ -10,6 +11,8 @@ const KEYS = {
   displayName: "yiqi.displayName",
   /** localStorage：會前預覽的麥克風／鏡頭開關與三個裝置選擇（JSON，見 mediaPrefs.ts）。 */
   mediaPrefs: "yiqi.mediaPrefs",
+  /** localStorage：語音翻譯面板「你偏好的語言」（lang 屬性值，下次進會議自動套用）。 */
+  preferredLang: "yiqi.lang",
   /** sessionStorage：這個分頁發起過的會議（「我是發起人」）。 */
   host: (code: string) => `yiqi.host.${code}`,
   /** sessionStorage：「你的會議已準備就緒」已經顯示過。 */
@@ -51,6 +54,15 @@ export function loadMediaPrefs(): MediaPrefs {
 
 export function saveMediaPrefs(prefs: MediaPrefs): void {
   write("localStorage", KEYS.mediaPrefs, serializeMediaPrefs(prefs));
+}
+
+/** 記住的「你偏好的語言」；沒有或壞掉時是原文（none）。 */
+export function loadPreferredLang(): PreferredLang {
+  return parsePreferredLang(read("localStorage", KEYS.preferredLang));
+}
+
+export function savePreferredLang(lang: PreferredLang): void {
+  write("localStorage", KEYS.preferredLang, lang);
 }
 
 /** 按「發起會議」時呼叫：記下這個分頁是這場會議的發起人。 */

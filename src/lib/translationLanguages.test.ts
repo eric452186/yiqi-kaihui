@@ -1,8 +1,12 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { NATIVE_LANG } from "./config";
 import { strings } from "./strings";
 import {
   getSourceLanguageLabel,
+  isPreferredLang,
+  parsePreferredLang,
   PREFERRED_LANG_OPTIONS,
   SUPPORTED_LANG_CODES,
 } from "./translationLanguages";
@@ -32,6 +36,32 @@ describe("SUPPORTED_LANG_CODES", () => {
       expect(getSourceLanguageLabel(code)).toBeTruthy();
     }
   });
+
+  it("和翻譯 Agent 的清單（translator/src/config.py 的 SUPPORTED_LANGS）完全一致", () => {
+    const configPy = readFileSync(
+      fileURLToPath(new URL("../../translator/src/config.py", import.meta.url)),
+      "utf8",
+    );
+    const tuple = /^SUPPORTED_LANGS\b[^=]*=\s*\(([^)]*)\)/m.exec(configPy)?.[1];
+    expect(tuple, "config.py 找不到 SUPPORTED_LANGS").toBeTruthy();
+    const agentCodes = [...tuple!.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+    expect(agentCodes).toEqual([...SUPPORTED_LANG_CODES]);
+  });
+});
+
+describe("isPreferredLang／parsePreferredLang", () => {
+  it.each([NATIVE_LANG, ...SUPPORTED_LANG_CODES])("%s 是可以選的值", (value) => {
+    expect(isPreferredLang(value)).toBe(true);
+    expect(parsePreferredLang(value)).toBe(value);
+  });
+
+  it.each([null, undefined, "", "zh", "pt", "ZH-HANT", "en-US", " ja", "None", 1, {}])(
+    "不認得的 %j → 原文",
+    (value) => {
+      expect(isPreferredLang(value)).toBe(false);
+      expect(parsePreferredLang(value)).toBe(NATIVE_LANG);
+    },
+  );
 });
 
 describe("PREFERRED_LANG_OPTIONS", () => {

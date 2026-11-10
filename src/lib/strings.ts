@@ -87,6 +87,8 @@ export const strings = {
     micMuted: "麥克風已關閉",
     translatedFrom: (language: string) => `翻譯自${language}`,
     translating: "翻譯中",
+    /** 備援：翻譯 Agent 不在，或講者說話 5 秒還沒有譯音 → 改播原聲。 */
+    translationUnavailable: "無法翻譯",
     turnOnMic: "開啟麥克風",
     turnOffMic: "關閉麥克風",
     turnOnCamera: "開啟鏡頭",
@@ -152,6 +154,26 @@ export const strings = {
     title: "請檢查會議代碼",
     body: "網址中的會議代碼不正確，請確認後再試一次，例如 abc-defg-hij。",
     returnHome: "返回主畫面",
+  },
+
+  /** 除錯面板（網址加 ?debug=1 才出現，開發用，不算功能）。 */
+  debug: {
+    title: "除錯資訊",
+    me: "我",
+    agent: "翻譯 Agent",
+    agentPresent: "在房間",
+    agentAbsent: "不在房間",
+    langUnset: "（未設定）",
+    hearing: "我聽",
+    /** 我聽某位講者的方式；播 AI 譯音時直接顯示 tx 音軌名稱。 */
+    modes: {
+      original: "原聲",
+      waiting: "等待譯音（不播放）",
+      fallback: "原聲（無法翻譯）",
+    },
+    subscribedAudio: "目前訂閱的聲音",
+    nothing: "（無）",
+    micTrack: (name: string) => `原聲：${name}`,
   },
 
   /** 「你偏好的語言」選單的顯示名稱；key 是 lang 屬性值（CLAUDE.md「支援語言」）。 */

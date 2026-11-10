@@ -13,6 +13,7 @@ from livekit.agents import (
     cli,
 )
 
+from config import gemini_model
 from router import TranslationRouter
 
 logger = logging.getLogger("translator.agent")
@@ -53,7 +54,11 @@ async def translator_entrypoint(ctx: JobContext) -> None:
 
     ctx.add_shutdown_callback(_shutdown)
 
-    logger.info("translation router ready for room=%s", ctx.room.name)
+    logger.info(
+        "translation router ready for room=%s (model=%s)",
+        ctx.room.name,
+        gemini_model(),
+    )
 
 
 if __name__ == "__main__":
