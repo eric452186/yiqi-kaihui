@@ -1,6 +1,10 @@
 import { NATIVE_LANG } from "./config";
 import { strings } from "./strings";
-import { getSourceLanguageLabel, type PreferredLang } from "./translationLanguages";
+import {
+  SUPPORTED_LANG_CODES,
+  getSourceLanguageLabel,
+  type PreferredLang,
+} from "./translationLanguages";
 
 /**
  * 聽音規則（CLAUDE.md「語言規則」）：每位遠端講者，我聽原聲、聽 AI 譯音，還是改播原聲（備援）。
@@ -10,7 +14,7 @@ import { getSourceLanguageLabel, type PreferredLang } from "./translationLanguag
 /** 翻譯 Agent 發布的譯音音軌名稱開頭：tx:<講者 identity>:<語言>（translator/src/session.py）。 */
 export const TRANSLATION_TRACK_PREFIX = "tx:";
 
-/** 備援：該翻譯的講者開口後，最多等譯音音軌幾毫秒（CLAUDE.md：5 秒）。 */
+/** 備援：該翻譯的講者麥克風開著、卻沒有譯音音軌，最多等幾毫秒（CLAUDE.md：5 秒）。 */
 export const FALLBACK_WAIT_MS = 5_000;
 
 export function translationTrackName(speakerIdentity: string, lang: string): string {
@@ -43,9 +47,13 @@ export function needsTranslation(myLang: PreferredLang, speakerLang: string | un
  * 我聽某位講者的方式：
  * - original：聽原聲（我選原文，或講者和我同語言）。
  * - translation：只播 AI 譯音 tx:<講者>:<我的語言>，不訂閱原聲（背景不留原音）。
- * - waiting：需要翻譯但還沒有譯音音軌，先什麼都不播；講者開口滿 5 秒仍沒有 → fallback。
- * - fallback：翻譯 Agent 不在房間，或講者開口 5 秒仍沒有譯音音軌 → 改播原聲、格子顯示「無法翻譯」，
- *   直到譯音音軌出現才切回 translation。
+ * - waiting：需要翻譯但還沒有譯音音軌，先什麼都不播；講者麥克風開著滿 5 秒仍沒有 → fallback。
+ * - fallback：翻譯 Agent 不在房間，或講者麥克風開著 5 秒仍沒有譯音音軌 → 改播原聲、格子顯示
+ *   「無法翻譯」，直到譯音音軌出現才切回 translation。
+ *
+ * 計時看的是「講者的麥克風開著」，不是「講者正在說話」（2026-11-11 使用者親自驗收後改）：
+ * LiveKit 伺服器只把「誰在說話」告訴有訂閱那個人任何一條影音的人；等譯音的人不訂閱講者的原聲，
+ * 講者又關著鏡頭時就完全收不到，以前會一直等下去（沒聲音、也沒有「無法翻譯」）。
  */
 export type ListenMode = "original" | "translation" | "waiting" | "fallback";
 
@@ -53,10 +61,8 @@ export interface RemoteSpeaker {
   identity: string;
   /** participant attributes 的 lang（可能還沒設定）。 */
   lang: string | undefined;
-  /** LiveKit 伺服器判斷的「正在說話」（不訂閱原聲也知道）。 */
-  speaking: boolean;
-  /** 麥克風開著（有發布、沒靜音）。沒給時當成關著。 */
-  micOn?: boolean;
+  /** 麥克風開著（有發布、沒靜音）。沒訂閱他的原聲也知道（參與者資料）。 */
+  micOn: boolean;
 }
 
 export interface ListeningInput {
@@ -67,8 +73,6 @@ export interface ListeningInput {
   agentPresent: boolean;
   /** 翻譯 Agent 已發布的譯音音軌名稱。 */
   translationTracks: ReadonlySet<string>;
-  /** 上一次計算時的譯音音軌名稱（用來發現 Agent 剛撤下一條譯音）。沒給時當成沒有。 */
-  previousTranslationTracks?: ReadonlySet<string>;
   /** 上一次算出來的計時：等某條譯音音軌從什麼時候開始（毫秒；key＝譯音音軌名稱）。 */
   waitStartedAt: ReadonlyMap<string, number>;
   now: number;
@@ -113,18 +117,14 @@ export function planListening(input: ListeningInput): ListeningPlan {
       // Agent 不在房間：立刻備援。記成「已經等滿」，Agent 回來但譯音還沒出現前也維持備援
       // （不會從原聲突然變成沒聲音）。
       startedAt = Math.min(startedAt ?? Number.POSITIVE_INFINITY, now - FALLBACK_WAIT_MS);
-    } else if (startedAt === undefined && speaker.speaking) {
-      // 講者開口才開始計時；之後停頓也不重新計時。
-      startedAt = now;
-    } else if (
-      startedAt === undefined &&
-      speaker.micOn &&
-      input.previousTranslationTracks?.has(trackName)
-    ) {
-      // Agent 剛撤下我正在聽的譯音（Gemini 出錯、連線斷太久），講者麥克風又開著：
-      // 從撤下這一刻開始計時，不必等 LiveKit 判斷講者在說話（使用者實測：真人說話時
-      // 沒有改播原聲）。講者靜音後 Agent 關掉的譯音不算（不會冒出「無法翻譯」）。
-      startedAt = now;
+    } else if (startedAt === undefined) {
+      // 講者的麥克風開著就開始計時（譯音從沒出現、或 Agent 剛撤下都一樣）；麥克風關著時
+      // Agent 本來就不翻譯（靜音 10 秒後會關掉那條譯音），不計時、不顯示「無法翻譯」。
+      if (speaker.micOn) startedAt = now;
+    } else if (!speaker.micOn && now < startedAt + FALLBACK_WAIT_MS) {
+      // 還沒等滿 5 秒講者就關了麥克風：這次不算，重新打開時重新計時。
+      // （已經等滿、正在備援的不取消：翻譯還沒恢復前，講者再開麥克風馬上就有原聲。）
+      startedAt = undefined;
     }
 
     if (startedAt === undefined) {
@@ -189,19 +189,35 @@ export interface TranslationChipState {
 }
 
 /**
+ * 「翻譯自Z」的 Z（CLAUDE.md「語言規則」，2026-11-11 與使用者確認）：講者自己選了語言就用它；
+ * 講者選原文（或還沒設定）時才用 Live Translate 偵測到的語言（字幕的 source_lang，翻譯 Agent
+ * 用同一條規則，translator/src/source_language.py）。
+ * 原本只看偵測結果，但使用者實測 Gemini 常把他的中文判成越南文或英文，而且每條翻譯判斷不同。
+ */
+export function translationSourceLang(
+  speakerLang: string | undefined,
+  detectedLang: string | null | undefined,
+): string | null {
+  if (speakerLang && (SUPPORTED_LANG_CODES as readonly string[]).includes(speakerLang)) {
+    return speakerLang;
+  }
+  return detectedLang || null;
+}
+
+/**
  * 講者格子右上的膠囊標籤：正在播他的 AI 譯音時「翻譯自Z」（不知道 Z 時「翻譯中」），備援時「無法翻譯」。
- * Z＝Live Translate 偵測到的講者原文語言（字幕的 source_lang，例如 zh → 中文）：講者還沒開口、
- * 還沒偵測到，或語言不在對照表裡時顯示「翻譯中」。（階段 3 先用講者自己選的 lang，階段 4 改用偵測結果。）
+ * sourceLang＝translationSourceLang() 的結果（例如 zh-Hant、zh → 中文）：講者選原文又還沒偵測到，
+ * 或語言不在對照表裡時顯示「翻譯中」。
  */
 export function translationChipFor(
   mode: ListenMode | undefined,
-  detectedSourceLang: string | null | undefined,
+  sourceLang: string | null | undefined,
 ): TranslationChipState | null {
   if (mode === "fallback") {
     return { state: "unavailable", label: strings.room.translationUnavailable };
   }
   if (mode !== "translation") return null;
-  const source = getSourceLanguageLabel(detectedSourceLang);
+  const source = getSourceLanguageLabel(sourceLang);
   return {
     state: "translating",
     label: source ? strings.room.translatedFrom(source) : strings.room.translating,

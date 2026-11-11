@@ -13,7 +13,11 @@ import { ConnectionState, RoomEvent, Track, type Room as LiveKitRoom } from "liv
 import { NATIVE_LANG } from "@/lib/config";
 import { deviceNoticeText, type DeviceKind } from "@/lib/deviceRecovery";
 import { useDebugMode, useOnlineStatus } from "@/lib/hooks";
-import { translationChipFor, type TranslationChipState } from "@/lib/listening";
+import {
+  translationChipFor,
+  translationSourceLang,
+  type TranslationChipState,
+} from "@/lib/listening";
 import { classifyMediaError, type MediaKind } from "@/lib/mediaErrors";
 import { loadPreferredLang, savePreferredLang } from "@/lib/storage";
 import { strings } from "@/lib/strings";
@@ -30,6 +34,7 @@ import { useDeviceRecovery, type DeviceRecoveryEvent } from "./useDeviceRecovery
 import { useLangAttribute } from "./useLangAttribute";
 import { useWebRtcDown } from "./useNetworkHealth";
 import { useTranslatedCaptions } from "./useTranslatedCaptions";
+import { useTranslatedVoiceActivity } from "./useTranslatedVoiceActivity";
 import { useTranslationRouting } from "./useTranslationRouting";
 import { useTranslatorRecovery } from "./useTranslatorRecovery";
 import { VideoGrid } from "./VideoGrid";
@@ -50,6 +55,8 @@ const DEVICE_NOTICE_MS = 8000;
  *   「翻譯自Z」的 Z 改用 Live Translate 偵測到的原文語言。
  * - 階段 5：斷線／網路中斷／分頁被凍結時「連線中斷，正在重新連線…」，恢復後「已重新連線」；
  *   麥克風／鏡頭被拔掉的提示與自動恢復；翻譯 Agent 不見時自動叫回；Esc 關閉面板。
+ * - 階段 5 親自驗收後：「翻譯自Z」的 Z 改用講者自己選的語言（選原文才用偵測）；正在聽某人的
+ *   AI 譯音時，譯音有聲音他的格子也亮框。
  */
 export function Room({
   code,
@@ -102,11 +109,15 @@ export function Room({
   const translationChips = useMemo(() => {
     const chips = new Map<string, TranslationChipState>();
     for (const [identity, route] of routing.speakers) {
-      const chip = translationChipFor(route.mode, captions.sourceLangs.get(identity));
+      // 「翻譯自Z」：講者自己選了語言就用它；選原文時才用偵測到的語言（字幕帶來的）。
+      const source = translationSourceLang(route.lang, captions.sourceLangs.get(identity));
+      const chip = translationChipFor(route.mode, source);
       if (chip) chips.set(identity, chip);
     }
     return chips;
   }, [routing, captions.sourceLangs]);
+  // 正在聽某人的 AI 譯音時，譯音有聲音他的格子就亮框（講者關鏡頭時 LiveKit 不會告訴我他在說話）。
+  const translatedVoices = useTranslatedVoiceActivity(routing);
   const debug = useDebugMode();
 
   const [panel, setPanel] = useState<Panel>(null);
@@ -290,6 +301,7 @@ export function Room({
             <VideoGrid
               participants={alone ? [localParticipant] : people}
               translationChips={translationChips}
+              translatedVoices={translatedVoices}
             />
             {!alone && <SelfView participant={localParticipant} className="absolute right-4 bottom-4" />}
           </div>

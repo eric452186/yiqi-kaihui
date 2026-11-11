@@ -9,8 +9,8 @@ from scratch. Stage 5 (CLAUDE.md) keeps a translation going for a whole meeting:
 - goAway (the server resets a connection about every 10 minutes): the next connection
   is opened while the old one still works ("make before break", measured to be
   allowed), input moves over at a pause in the speech (or just before the deadline),
-  the old connection gets `audioStreamEnd` and finishes translating what it heard,
-  and its audio/captions play before the new connection's. Nothing is dropped and
+  the old connection gets silence until it finished translating what it heard, and
+  its audio/captions play before the new connection's. Nothing is dropped and
   nothing overlaps.
 - Unexpected drops (network, server errors, no message for GEMINI_IDLE_TIMEOUT_SEC):
   reconnect at once with the handle, keep the last RECONNECT_BUFFER_SEC of audio and
@@ -28,10 +28,18 @@ from scratch. Stage 5 (CLAUDE.md) keeps a translation going for a whole meeting:
 - The translated track is published only after Gemini's setup completed, so a
   listener never subscribes to a track that stays silent because Gemini failed.
 - Audio goes to Gemini in 100 ms chunks, and only while the speaker makes a sound
-  (the gate in _pump_input; 2026-11-11, agreed with the user to save quota).
+  or Gemini is still speaking the translation (the gate in _pump_input; agreed with
+  the user to save quota). Gemini's output follows its input: when the input stops
+  before the translation is finished, the end of the translation is held back until
+  audio arrives again (measured 2026-11-11; the user heard translations stop
+  halfway and continue seconds later). So the input, and audioStreamEnd, only stop
+  once Gemini's audible translation has gone quiet.
 - Gemini's output never stops (250 ms chunks of digital silence while nobody
   speaks): long silence is skipped instead of played (OUTPUT_SILENCE_KEEP_MS), and
   "the old connection finished translating" means no *audible* audio for a while.
+- Captions are sent by their own task, so translated audio never waits for a text
+  stream; pauses in the middle of a sentence, a lagging output pump and slow sends
+  are counted and logged (diagnostics).
 """
 
 from __future__ import annotations
@@ -50,12 +58,16 @@ from livekit import rtc
 from audio import iter_pcm_for_gemini, make_audio_source, push_pcm_to_source
 from captions import CaptionSegmenter
 from config import (
+    DIAGNOSTIC_LOG_INTERVAL_SEC,
     DRAIN_AFTER_SPEECH_SEC,
     DRAIN_IDLE_SEC,
     DRAIN_MAX_SEC,
     ECHO_TARGET_LANGUAGE,
     FATAL_RETRY_SEC,
+    GATE_MAX_TAIL_SEC,
     GATE_PREROLL_MS,
+    GATE_REPLY_IDLE_SEC,
+    GATE_REPLY_WAIT_SEC,
     GATE_RMS_THRESHOLD,
     GATE_TAIL_MS,
     GEMINI_CHUNK_MS,
@@ -65,11 +77,14 @@ from config import (
     GEMINI_OUTPUT_SAMPLE_RATE,
     GEMINI_RECONNECT_BACKOFF_SEC,
     GOAWAY_SAFETY_SEC,
+    MID_SENTENCE_PAUSE_SEC,
     OUTAGE_UNPUBLISH_SEC,
+    OUTPUT_LAG_WARN_SEC,
     OUTPUT_SILENCE_KEEP_MS,
     QUOTA_RETRY_SEC,
     RECONNECT_BUFFER_SEC,
     RECONNECT_DRAIN_SEC,
+    SLOW_SEND_SEC,
     SWITCH_QUIET_MS,
     SWITCH_RECONNECT_LEAD_SEC,
     SWITCH_RETRY_SEC,
@@ -96,6 +111,14 @@ SWITCH_QUIET_CHUNKS = max(1, round(SWITCH_QUIET_MS / GEMINI_CHUNK_MS))
 RECONNECT_BUFFER_CHUNKS = max(1, round(RECONNECT_BUFFER_SEC * 1000 / GEMINI_CHUNK_MS))
 GATE_PREROLL_CHUNKS = max(1, round(GATE_PREROLL_MS / GEMINI_CHUNK_MS))
 GATE_TAIL_CHUNKS = max(1, round(GATE_TAIL_MS / GEMINI_CHUNK_MS))
+# A speaker who was quiet this long and talks again "paused" (pause diagnostic).
+SPEAKER_PAUSE_CHUNKS = max(1, round(1000 / GEMINI_CHUNK_MS))
+# A speaker's pause explains a pause in the translation when the speaker started
+# talking again after the translation stopped, or at most this long before (the
+# translation runs 2-3 s behind, so after a short pause the speaker is already
+# talking again when the text before the pause arrives). Not longer: the quiet
+# before the speaker's first words must not count.
+SPEAKER_PAUSE_LOOKBACK_SEC = 2.0
 
 # 100 ms of silence: the keepalive for a connection that got no audio for a while.
 SILENT_CHUNK = bytes(GEMINI_INPUT_SAMPLE_RATE * GEMINI_CHUNK_MS // 1000 * 2)
@@ -105,10 +128,6 @@ SILENT_CHUNK = bytes(GEMINI_INPUT_SAMPLE_RATE * GEMINI_CHUNK_MS // 1000 * 2)
 # inside speech does not count); an onset older than MAX_LATENCY_SEC is discarded.
 OUTPUT_GAP_SEC = 0.6
 MAX_LATENCY_SEC = 15.0
-
-# Translated speech that stops at least this long while its sentence is unfinished
-# is logged as a mid-sentence pause (a diagnostic, nothing is changed).
-MID_SENTENCE_PAUSE_SEC = 1.5
 
 
 def build_setup(target_lang: str, handle: str | None = None) -> dict:
@@ -210,6 +229,9 @@ class GeminiSession:
         self._link_factory: LinkFactory = link_factory or GeminiLink.open
         self._metrics = metrics or MetricsSink(None)
         self.track_name = f"tx:{speaker_identity}:{target_lang}"
+        # Short name for logs: the console cuts long words such as the track name
+        # (its end, the language, was unreadable in the 2026-11-11 logs).
+        self._label = f"{speaker_identity[:8]}>{target_lang}"
 
         self._audio_source = make_audio_source()
         # Caption state: whether the last caption left a sentence open (captions.py).
@@ -224,8 +246,19 @@ class GeminiSession:
         self.state = "starting"  # starting | active | reconnecting | suspended | closed
         self._speech = SpeechDetector()
         self._last_audible_out_at = 0.0
-        self._last_text_at = 0.0  # last translated text piece (pause diagnostic)
         self._silence_ms = 0.0  # translated silence played in a row
+        # Diagnostics: when the last translated text piece arrived and whether it
+        # left its sentence unfinished; when audioStreamEnd was last sent; when each
+        # kind of warning was last logged.
+        self._text_at = 0.0
+        self._text_open = False
+        self._stream_end_at = 0.0
+        # When the speaker last started talking again after at least a second of
+        # quiet, and how long that quiet was (tells a speaker's own pause from a
+        # translation that stalled while they kept talking).
+        self._speech_resumed_at = 0.0
+        self._speech_pause_sec = 0.0
+        self._warned_at: dict[str, float] = {}
         # Last time speech was sent (a loud chunk, or kept audio with speech in it).
         self._last_speech_sent_at = 0.0
         self._pending_speech = False  # the kept audio has speech in it
@@ -245,9 +278,10 @@ class GeminiSession:
         self._closed = asyncio.Event()
         self._suspended_kind: str | None = None
         self._fatal_streak = 0
-        # The gate closed while there was no connection: after the kept audio is
-        # sent, tell Gemini the speech ended (audioStreamEnd).
-        self._end_after_flush = False
+        # Captions wait here for their own task (_pump_captions): translated audio
+        # must never wait for a text stream to be sent.
+        self._caption_queue: asyncio.Queue[tuple[str, dict[str, str]]] = asyncio.Queue()
+        self._caption_task: asyncio.Task | None = None
         self._outage_task: asyncio.Task | None = None
         self._input_task: asyncio.Task | None = None
         self._tasks: list[asyncio.Task] = []
@@ -263,11 +297,9 @@ class GeminiSession:
         return self._track
 
     async def start(self) -> None:
-        logger.info(
-            "starting translation %s -> %s (track %s)",
-            self._speaker_identity,
-            self._target_lang,
-            self.track_name,
+        logger.info("starting translation %s", self._label)
+        self._caption_task = asyncio.create_task(
+            self._pump_captions(), name=f"captions/{self.track_name}"
         )
         self._input_task = asyncio.create_task(
             self._pump_input(self._track), name=f"input/{self.track_name}"
@@ -287,9 +319,7 @@ class GeminiSession:
         self._input_task = asyncio.create_task(
             self._pump_input(track), name=f"input/{self.track_name}"
         )
-        logger.info(
-            "speaker track changed for %s; reading the new track", self.track_name
-        )
+        logger.info("speaker track changed for %s; reading the new track", self._label)
 
     def config_changed(self) -> None:
         """The Gemini key or model changed: reconnect (or retry now if suspended)."""
@@ -305,7 +335,12 @@ class GeminiSession:
 
         tasks = [
             t
-            for t in (self._input_task, self._outage_task, *self._tasks)
+            for t in (
+                self._input_task,
+                self._outage_task,
+                self._caption_task,
+                *self._tasks,
+            )
             if t is not None
         ]
         for task in tasks:
@@ -321,11 +356,12 @@ class GeminiSession:
         # Finish an unfinished caption so a later session for the same speaker and
         # language starts a new segment instead of continuing this one.
         await self._unpublish("translation closed")
+        await self._flush_captions()
         with contextlib.suppress(Exception):
             await self._audio_source.aclose()
 
         summary = self.stats.summary()
-        logger.info("closed translation %s: %s", self.track_name, summary)
+        logger.info("closed translation %s: %s", self._label, summary)
         self._metrics.write("session_closed", **self._ids(), **summary)
 
     # --- Connections ----------------------------------------------------------
@@ -344,7 +380,7 @@ class GeminiSession:
         resuming = self._handle is not None
         setup = build_setup(self._target_lang, self._handle)
         self._link_count += 1
-        label = f"{self.track_name}#{self._link_count}"
+        label = f"{self._label}#{self._link_count}"
         link = await self._link_factory(
             api_key=gemini_api_key(), setup=setup, label=label
         )
@@ -379,7 +415,7 @@ class GeminiSession:
                     self._handle = None
                     logger.info(
                         "%s: could not resume (%s); starting a fresh session",
-                        self.track_name,
+                        self._label,
                         err.reason,
                     )
                     continue
@@ -396,7 +432,7 @@ class GeminiSession:
                 delay += random.uniform(0, delay * 0.2)
                 logger.warning(
                     "Gemini connect failed for %s (attempt %d): %s; retrying in %.1fs",
-                    self.track_name,
+                    self._label,
                     failures,
                     redact(err),
                     delay,
@@ -420,7 +456,7 @@ class GeminiSession:
                 return
             if self._config_changed.is_set():
                 logger.info(
-                    "%s: Gemini key or model changed; reconnecting", self.track_name
+                    "%s: Gemini key or model changed; reconnecting", self._label
                 )
                 await self._retire(run)
                 return
@@ -445,7 +481,7 @@ class GeminiSession:
             ):
                 logger.warning(
                     "%s: no message from Gemini for %.0fs; reconnecting",
-                    self.track_name,
+                    self._label,
                     now - silent_since,
                 )
                 run.error = run.error or GeminiError(
@@ -546,16 +582,10 @@ class GeminiSession:
         self._output_runs.put_nowait(new)  # plays after the old connection's output
 
         # The old connection translates what it already heard, then closes.
-        with contextlib.suppress(Exception):
-            await old.link.end_audio_stream()
         switched_at = time.monotonic()
         # Never past the server's own cut-off (it aborts the old connection then).
         drain_until = min(switched_at + DRAIN_MAX_SEC, old.go_away_deadline - 0.5)
-        while not old.ended.is_set() and not self._closed.is_set():
-            now = time.monotonic()
-            if self._drained(old, switched_at, now) or now >= drain_until:
-                break
-            await asyncio.sleep(0.1)
+        await self._drain(old, switched_at, drain_until)
         await old.close()
         self._runs.discard(old)
         logger.info(
@@ -626,21 +656,30 @@ class GeminiSession:
         at_pause = self._speech.quiet_chunks >= SWITCH_QUIET_CHUNKS
         if self._input_run is old:
             self._input_run = None
-        with contextlib.suppress(Exception):
-            await old.link.end_audio_stream()
         started = time.monotonic()
         drain_until = min(started + RECONNECT_DRAIN_SEC, old.go_away_deadline - 0.5)
-        while not old.ended.is_set() and not self._closed.is_set():
-            now = time.monotonic()
-            if self._drained(old, started, now) or now >= drain_until:
-                break
-            await asyncio.sleep(0.1)
+        await self._drain(old, started, drain_until)
         await old.close()
         self._runs.discard(old)
         self.stats.reconnect_switches += 1
         self._metrics.write(
             "switch", **self._ids(), at_pause=at_pause, mode="reconnect"
         )
+
+    async def _drain(self, old: _LinkRun, since: float, until: float) -> None:
+        """`old` gets no more of the speaker's audio (since `since`): let it finish
+        translating what it heard, until `until` at the latest. It is sent silence
+        meanwhile, not audioStreamEnd: Gemini's output follows its input, and a
+        connection whose input stops holds back the end of the translation until
+        audio arrives again (measured 2026-11-11) - which never happens for a
+        connection that is about to be closed, so the last words were lost."""
+        while not old.ended.is_set() and not self._closed.is_set():
+            now = time.monotonic()
+            if self._drained(old, since, now) or now >= until:
+                break
+            with contextlib.suppress(Exception):
+                await old.link.send_audio(SILENT_CHUNK)
+            await asyncio.sleep(GEMINI_CHUNK_MS / 1000)
 
     @staticmethod
     def _drained(old: _LinkRun, since: float, now: float) -> bool:
@@ -686,7 +725,7 @@ class GeminiSession:
     def _recovered(self) -> None:
         self._end_outage()
         if self._suspended_kind is not None:
-            logger.info("translation %s works again", self.track_name)
+            logger.info("translation %s works again", self._label)
             self._metrics.write("recovered", **self._ids())
         self._suspended_kind = None
         self._fatal_streak = 0
@@ -720,7 +759,7 @@ class GeminiSession:
             "retrying in %.0fs or when the Gemini key/model changes"
         )
         args = (
-            self.track_name,
+            self._label,
             err.reason,
             err.detail or err.kind,
             self._retry_delay(),
@@ -751,20 +790,18 @@ class GeminiSession:
             options = rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE)
             pub = await self._room.local_participant.publish_track(track, options)
         except Exception as exc:
-            logger.warning("could not publish %s yet: %s", self.track_name, exc)
+            logger.warning("could not publish %s yet: %s", self._label, exc)
             return
         self._local_track = track
         self._track_sid = pub.sid
         # Routing is keyed off the track NAME ("tx:<speaker>:<lang>"), which the
         # frontend parses (parseTranslationTrackName() in src/lib/listening.ts).
-        logger.info(
-            "published translator track sid=%s name=%s", pub.sid, self.track_name
-        )
+        logger.info("published translator track %s (sid=%s)", self._label, pub.sid)
         self._metrics.write("published", **self._ids())
 
     async def _unpublish(self, why: str) -> None:
         if self._captions.pause():
-            await self._publish_transcript("", final=True)
+            self._queue_caption("", final=True)
         sid = self._track_sid
         if not sid:
             return
@@ -774,24 +811,44 @@ class GeminiSession:
             await self._room.local_participant.unpublish_track(sid)
         except Exception as exc:
             logger.debug("unpublish failed for %s: %s", sid, exc)
-        logger.info("unpublished translator track %s (%s)", self.track_name, why)
+        logger.info("unpublished translator track %s (%s)", self._label, why)
         self._metrics.write("unpublished", **self._ids(), why=why)
 
     # --- Audio in -----------------------------------------------------------------
+
+    def _reply_finished(self, run: _LinkRun | None, now: float) -> bool:
+        """The speaker has been quiet for GATE_TAIL_MS: may the input stop now?
+        Only once Gemini has finished speaking the translation of what it heard
+        (config.py GATE_REPLY_IDLE_SEC explains why): its audible translation has
+        been quiet for GATE_REPLY_IDLE_SEC, or none came for GATE_REPLY_WAIT_SEC
+        after the last speech this connection was sent (a noise, or nothing to
+        say), or GATE_MAX_TAIL_SEC passed. Without a connection there is nothing to
+        wait for (the kept audio reopens the gate when a connection is back)."""
+        if run is None:
+            return True
+        since_speech = now - run.last_loud_input_at
+        if since_speech >= GATE_MAX_TAIL_SEC:
+            return True
+        if run.last_audible_at <= run.last_loud_input_at:
+            # No translated audio since the last speech went in.
+            return since_speech >= GATE_REPLY_WAIT_SEC
+        return now - run.last_audible_at >= GATE_REPLY_IDLE_SEC
 
     async def _pump_input(self, track: rtc.RemoteAudioTrack) -> None:
         """Speaker audio (100 ms chunks) -> the current connection; kept in a short
         buffer while there is none.
 
-        Only speech is sent (2026-11-11, agreed with the user): a chunk at least
-        GATE_RMS_THRESHOLD loud opens the gate and the GATE_PREROLL_MS before it is
-        sent too; GATE_TAIL_MS after the last loud chunk the gate closes with
-        audioStreamEnd (Gemini then finishes translating what it heard). Silence is
-        not sent at all: every translation used to stream about 25 input tokens per
-        second even when nobody spoke, and six of them hit the free-tier quota."""
+        Only speech and the time Gemini needs to answer it are sent (2026-11-11,
+        agreed with the user): a chunk at least GATE_RMS_THRESHOLD loud opens the
+        gate and the GATE_PREROLL_MS before it is sent too; the gate closes with
+        audioStreamEnd once the speaker has been quiet for GATE_TAIL_MS and Gemini
+        has finished speaking the translation (_reply_finished). Silence after that
+        is not sent at all: every translation used to stream about 25 input tokens
+        per second even when nobody spoke, and six of them hit the free-tier quota."""
         sent = 0
         gate_open = False
         quiet_run = GATE_TAIL_CHUNKS
+        speaker_quiet = 0  # quiet chunks actually heard in a row (pause diagnostic)
         preroll: deque[bytes] = deque(maxlen=GATE_PREROLL_CHUNKS)
         try:
             async for pcm in iter_pcm_for_gemini(track):
@@ -808,13 +865,19 @@ class GeminiSession:
                 ):
                     self._take_next_run()
 
-                quiet_run = (
-                    0 if self._speech.last_rms >= GATE_RMS_THRESHOLD else quiet_run + 1
-                )
+                run = self._input_run
+                if run is not None and run.ended.is_set():
+                    run = None
+                is_loud = self._speech.last_rms >= GATE_RMS_THRESHOLD
+                if is_loud and speaker_quiet >= SPEAKER_PAUSE_CHUNKS:
+                    self._speech_resumed_at = now
+                    self._speech_pause_sec = speaker_quiet * GEMINI_CHUNK_MS / 1000
+                speaker_quiet = 0 if is_loud else speaker_quiet + 1
+                quiet_run = 0 if is_loud else quiet_run + 1
                 end_stream = False
                 if gate_open:
                     to_send = [pcm]
-                    if quiet_run >= GATE_TAIL_CHUNKS:
+                    if quiet_run >= GATE_TAIL_CHUNKS and self._reply_finished(run, now):
                         gate_open = False
                         end_stream = True
                 elif quiet_run == 0:
@@ -826,15 +889,12 @@ class GeminiSession:
                     preroll.append(pcm)
                     to_send = []
 
-                run = self._input_run
                 loud = bool(to_send) and quiet_run == 0
-                if run is None or run.ended.is_set():
+                if run is None:
                     # No connection right now: keep what would have been sent (at
                     # most RECONNECT_BUFFER_SEC) for the next one.
                     self._pending.extend(to_send)
                     self._pending_speech = self._pending_speech or loud
-                    if end_stream:
-                        self._end_after_flush = True
                     continue
                 if not to_send and not self._pending:
                     continue
@@ -842,12 +902,22 @@ class GeminiSession:
                     # Speech (not just the quiet pre-roll or tail): Gemini answers
                     # it, while it never answers silence.
                     speech = self._pending_speech or loud
+                    send_started = time.monotonic()
                     while self._pending:
                         await run.link.send_audio(self._pending[0])
                         self._pending.popleft()
                     self._pending_speech = False
                     for chunk in to_send:
                         await run.link.send_audio(chunk)
+                    took = time.monotonic() - send_started
+                    if took >= SLOW_SEND_SEC:
+                        self.stats.slow_audio_sends += 1
+                        self._warn(
+                            "slow_audio_send",
+                            "sending audio to Gemini took %.1fs",
+                            took,
+                            sec=round(took, 2),
+                        )
                     if speech:
                         if (
                             not run.sending_since
@@ -856,29 +926,30 @@ class GeminiSession:
                             run.sending_since = now
                         self._last_speech_sent_at = now
                         run.last_loud_input_at = now
+                        if not gate_open:
+                            # Speech said while there was no connection just went
+                            # out (the gate closed meanwhile, or would close now):
+                            # keep sending until Gemini has answered it, like after
+                            # any speech.
+                            gate_open = True
+                            end_stream = False
                     run.last_input_at = now
-                    if end_stream or (self._end_after_flush and not gate_open):
+                    if end_stream:
                         await run.link.end_audio_stream()
-                    self._end_after_flush = False
+                        self.stats.stream_ends += 1
+                        self._stream_end_at = now
                 except Exception:
                     # The connection broke: keep the audio for the next one; the
                     # supervisor notices that the connection ended.
                     self._pending.extend(to_send)
                     self._pending_speech = self._pending_speech or loud
-                    if end_stream:
-                        self._end_after_flush = True
                     if self._input_run is run:
                         self._input_run = None
                     continue
                 self.stats.audio_chunks_sent += len(to_send)
                 sent += len(to_send)
                 if sent and (sent in (1, 10) or sent % 600 < len(to_send)):
-                    logger.info(
-                        "gemini <- %s chunks=%d (%s mic in)",
-                        self._target_lang,
-                        sent,
-                        self._speaker_identity,
-                    )
+                    logger.info("gemini <- %s chunks=%d (mic in)", self._label, sent)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -896,10 +967,9 @@ class GeminiSession:
                     break
                 await self._handle_event(event)
 
-    async def _play(self, pcm: bytes) -> None:
+    async def _play(self, pcm: bytes, silent: bool) -> None:
         """Play one translated audio chunk. Silence beyond OUTPUT_SILENCE_KEEP_MS in
         a row is skipped; audible audio after a gap ends a latency measurement."""
-        silent = is_silent(pcm)
         if silent:
             self._silence_ms += len(pcm) / 2 / GEMINI_OUTPUT_SAMPLE_RATE * 1000
             if self._silence_ms > OUTPUT_SILENCE_KEEP_MS:
@@ -911,9 +981,7 @@ class GeminiSession:
         self.stats.audio_chunks_out += 1
         if self.stats.audio_chunks_out in (1, 100):
             logger.info(
-                "gemini -> %s audio chunks=%d",
-                self.track_name,
-                self.stats.audio_chunks_out,
+                "gemini -> %s audio chunks=%d", self._label, self.stats.audio_chunks_out
             )
         if silent:
             return
@@ -928,62 +996,126 @@ class GeminiSession:
                 else:
                     self._metrics.write("latency", **self._ids(), sec=round(latency, 2))
 
-    def _note_text_gap(self) -> None:
-        """Diagnostic (the 2026-11-11 hands-on test heard "你聽…(a few s)…得到我嗎"):
-        a translated text piece that comes MID_SENTENCE_PAUSE_SEC or more after the
-        previous one, while that one left the sentence unfinished, means Gemini's
-        output (text and audio arrive together) stopped in the middle of a sentence.
-        A speaker who pauses makes Gemini send an empty transcription first, which
-        finishes the sentence, so that is not counted."""
+    def _warn(self, kind: str, message: str, *args: object, **fields: object) -> None:
+        """A diagnostic warning, at most one of each kind per
+        DIAGNOSTIC_LOG_INTERVAL_SEC for this translation (counters count them all)."""
         now = time.monotonic()
-        gap = now - self._last_text_at
-        if (
-            self._last_text_at
-            and self._captions.open_sentence
+        if now - self._warned_at.get(kind, -1e9) < DIAGNOSTIC_LOG_INTERVAL_SEC:
+            return
+        self._warned_at[kind] = now
+        logger.warning("%s: " + message, self._label, *args)
+        self._metrics.write(kind, **self._ids(), **fields)
+
+    def _note_text_gap(self, arrived: float) -> None:
+        """Diagnostic (the 2026-11-11 hands-on tests heard "你聽…(a few s)…得到我嗎"):
+        a translated text piece that arrives MID_SENTENCE_PAUSE_SEC or more after the
+        previous one, while that one left its sentence unfinished, means Gemini
+        stopped in the middle of a sentence (text and audio arrive together).
+        Arrival times are compared, so a slow output pump does not count, and an
+        empty transcription in between (Gemini sends those while it has nothing to
+        say) does not hide the pause. Logged with what led up to it: how long
+        before the translation resumed audioStreamEnd and the last speech were sent
+        (the cause found on 2026-11-11 was input that stopped too early)."""
+        gap = arrived - self._text_at
+        if not (
+            self._text_at
+            and self._text_open
             and MID_SENTENCE_PAUSE_SEC <= gap <= MAX_LATENCY_SEC
         ):
-            self.stats.mid_sentence_pauses += 1
-            logger.warning(
-                "%s: translation paused %.1fs in the middle of a sentence",
-                self.track_name,
-                gap,
-            )
-            self._metrics.write("mid_sentence_pause", **self._ids(), sec=round(gap, 2))
-        self._last_text_at = now
+            return
+        self.stats.mid_sentence_pauses += 1
+        ended_ago = (
+            max(0.0, arrived - self._stream_end_at) if self._stream_end_at else None
+        )
+        spoke_ago = (
+            max(0.0, arrived - self._last_speech_sent_at)
+            if self._last_speech_sent_at
+            else None
+        )
+        # Did the speaker stop and start again around the time the translation
+        # stopped? Then the pause is theirs (or, with audioStreamEnd in between,
+        # the old "input stopped too early"); if they kept talking, Gemini or the
+        # agent stalled.
+        speaker_paused = (
+            self._speech_resumed_at >= self._text_at - SPEAKER_PAUSE_LOOKBACK_SEC
+        )
+        logger.warning(
+            "%s: translation paused %.1fs in the middle of a sentence (%s; when it "
+            "went on: audioStreamEnd %s, last speech sent %s)",
+            self._label,
+            gap,
+            f"the speaker had paused {self._speech_pause_sec:.1f}s"
+            if speaker_paused
+            else "the speaker kept talking",
+            "never sent" if ended_ago is None else f"{ended_ago:.1f}s before",
+            "never" if spoke_ago is None else f"{spoke_ago:.1f}s before",
+        )
+        self._metrics.write(
+            "mid_sentence_pause",
+            **self._ids(),
+            sec=round(gap, 2),
+            speaker_pause=round(self._speech_pause_sec, 2) if speaker_paused else None,
+            stream_end_ago=None if ended_ago is None else round(ended_ago, 2),
+            speech_ago=None if spoke_ago is None else round(spoke_ago, 2),
+        )
 
     async def _handle_event(self, event: ServerEvent) -> None:
         self.stats.tokens_in += event.tokens_in
         self.stats.tokens_out += event.tokens_out
-        for pcm in event.audio:
-            await self._play(pcm)
+        arrived = event.received_at or time.monotonic()
+        silence = [is_silent(pcm) for pcm in event.audio]
 
-        # Speaker's own words: only the detected language is used (source_lang). It
-        # is a vote shared with the speaker's other sessions (source_language.py).
+        # How far behind Gemini this pump is (only for messages that are heard or
+        # read: skipped silence costs no time). Audio is paced by LiveKit's audio
+        # source, so a burst from Gemini shows up here too.
+        if event.output_text or not all(silence):
+            lag = time.monotonic() - arrived
+            if lag > self.stats.max_output_lag:
+                self.stats.max_output_lag = lag
+            if lag >= OUTPUT_LAG_WARN_SEC:
+                self._warn(
+                    "output_lag",
+                    "translated audio is going out %.1fs after Gemini sent it",
+                    lag,
+                    sec=round(lag, 2),
+                )
+
+        for pcm, silent in zip(event.audio, silence, strict=True):
+            await self._play(pcm, silent)
+
+        # Speaker's own words: only the detected language is used (source_lang), and
+        # only for a speaker who chose no language. It is a vote shared with the
+        # speaker's other sessions (source_language.py).
         if event.input_language and self._source_language.report(event.input_language):
             logger.info(
-                "source language of %s is now %s (detected by -> %s: %s)",
-                self._speaker_identity,
+                "source language of %s is now %s (detected by %s: %s)",
+                self._speaker_identity[:8],
                 self._source_language.current or "unknown",
-                self._target_lang,
+                self._label,
                 event.input_language,
             )
 
         # Translated transcript -> lk.translation captions, one segment per sentence
-        # (captions.py decides `final`).
+        # (captions.py decides `final`). They are queued: sending never delays audio.
         if event.output_text is not None:
             if event.output_text:
-                self._note_text_gap()
+                self._note_text_gap(arrived)
                 for caption, final in self._captions.output_text(event.output_text):
-                    await self._publish_transcript(caption, final=final)
+                    self._queue_caption(caption, final=final)
+                self._text_at = arrived
+                self._text_open = self._captions.open_sentence
             elif self._captions.pause():
                 # No text = the speaker paused: finish the open sentence.
-                await self._publish_transcript("", final=True)
+                self._queue_caption("", final=True)
 
         if event.turn_complete and self._captions.pause():
-            await self._publish_transcript("", final=True)
+            self._queue_caption("", final=True)
 
-    async def _publish_transcript(self, text: str, *, final: bool) -> None:
-        """Best-effort text-stream publish. Frontend filters by attributes."""
+    # --- Captions -------------------------------------------------------------------
+
+    def _queue_caption(self, text: str, *, final: bool) -> None:
+        """One lk.translation message for the caption task. The frontend filters by
+        the attributes; the source language is the one known right now."""
         if not text and not final:
             return
         attributes = {
@@ -993,8 +1125,24 @@ class GeminiSession:
         }
         if self._source_language.current:
             attributes["source_lang"] = self._source_language.current
+        self._caption_queue.put_nowait((text, attributes))
+
+    async def _pump_captions(self) -> None:
+        """Send the queued captions in order, apart from the audio."""
+        while True:
+            text, attributes = await self._caption_queue.get()
+            await self._send_caption(text, attributes)
+
+    async def _flush_captions(self) -> None:
+        """Send what is still queued (the session is closing; tests use it too)."""
+        while not self._caption_queue.empty():
+            text, attributes = self._caption_queue.get_nowait()
+            await self._send_caption(text, attributes)
+
+    async def _send_caption(self, text: str, attributes: dict[str, str]) -> None:
+        """Best-effort text-stream publish: each caption is its own message."""
+        started = time.monotonic()
         try:
-            # Send each chunk as its own text-stream message; frontend appends.
             writer = await self._room.local_participant.stream_text(
                 topic="lk.translation",
                 sender_identity=self._speaker_identity,
@@ -1006,3 +1154,12 @@ class GeminiSession:
             self.stats.captions_sent += 1
         except Exception as exc:
             logger.debug("text-stream publish failed: %s", exc)
+        took = time.monotonic() - started
+        if took >= SLOW_SEND_SEC:
+            self.stats.slow_caption_sends += 1
+            self._warn(
+                "slow_caption_send",
+                "sending a caption took %.1fs",
+                took,
+                sec=round(took, 2),
+            )

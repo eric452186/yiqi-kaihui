@@ -121,9 +121,16 @@ class SessionStats:
     outage_unpublishes: int = 0
     audio_chunks_out: int = 0
     silent_chunks_skipped: int = 0
-    # Translated speech that stopped for a while in the middle of a sentence (a
-    # diagnostic for "the translation pauses mid-sentence"; see session._play).
+    # audioStreamEnd messages sent (the gate closing after Gemini finished speaking).
+    stream_ends: int = 0
+    # Diagnostics for "the translation stops halfway" (session.py):
+    # translated text that stopped for a while in the middle of a sentence,
     mid_sentence_pauses: int = 0
+    # the most the output pump was behind Gemini (seconds),
+    max_output_lag: float = 0.0
+    # and single sends that took long (audio to Gemini, captions to LiveKit).
+    slow_audio_sends: int = 0
+    slow_caption_sends: int = 0
     captions_sent: int = 0
     # Tokens Gemini reported (usageMetadata): what the paid tier bills.
     tokens_in: int = 0
@@ -150,7 +157,11 @@ class SessionStats:
             "outage_unpublish": self.outage_unpublishes,
             "audio_out": self.audio_chunks_out,
             "silence_skipped": self.silent_chunks_skipped,
+            "stream_ends": self.stream_ends,
             "mid_sentence_pauses": self.mid_sentence_pauses,
+            "max_output_lag": round(self.max_output_lag, 2),
+            "slow_audio_sends": self.slow_audio_sends,
+            "slow_caption_sends": self.slow_caption_sends,
             "captions": self.captions_sent,
             "tokens_in": self.tokens_in,
             "tokens_out": self.tokens_out,

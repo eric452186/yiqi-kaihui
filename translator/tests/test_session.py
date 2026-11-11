@@ -245,7 +245,9 @@ def _chunk(amplitude: int, marker: int = 0) -> bytes:
 
 
 LOUD = _chunk(3000)
-QUIET = _chunk(0)
+# Quiet mic audio; the marker makes it differ from the silence the session itself
+# sends (session.SILENT_CHUNK, all zeros: keepalives, draining an old connection).
+QUIET = _chunk(0, 1)
 
 # Translated audio from Gemini (24 kHz): speech, and a 250 ms chunk of the digital
 # silence Live Translate keeps sending while nobody speaks.
@@ -300,6 +302,10 @@ def harness(monkeypatch):
     monkeypatch.setattr(session_module, "DRAIN_IDLE_SEC", 0.1)
     monkeypatch.setattr(session_module, "DRAIN_AFTER_SPEECH_SEC", 0.1)
     monkeypatch.setattr(session_module, "GEMINI_RECONNECT_BACKOFF_SEC", [0.01])
+    # The gate closes right after the tail, without waiting for Gemini to finish
+    # speaking (the tests of that wait set their own timings).
+    monkeypatch.setattr(session_module, "GATE_REPLY_IDLE_SEC", 0.0)
+    monkeypatch.setattr(session_module, "GATE_REPLY_WAIT_SEC", 0.0)
 
     participant = _FakeLocalParticipant()
     room = MagicMock()
@@ -337,6 +343,8 @@ async def _started(h) -> FakeLink:
 async def _feed(gemini: GeminiSession, messages: list[dict]) -> None:
     for message in messages:
         await gemini._handle_event(parse_server_message(message))
+    # Captions are queued for their own task (not started here): send them now.
+    await gemini._flush_captions()
 
 
 def _captions(sent: list[dict]) -> list[tuple[str, str, str | None]]:
@@ -495,11 +503,15 @@ async def test_go_away_switches_at_a_pause_and_resumes_with_the_latest_handle(ha
     # Six quiet chunks (0.6 s): the sixth goes to the new connection.
     h.mic.feed(*[QUIET] * 6)
     await wait_until(lambda: len(link2.sent) == 1)
-    assert len(link1.sent) == 10
-    await wait_until(lambda: link1.ended_stream)
+    from_mic = [chunk for chunk in link1.sent if chunk != session_module.SILENT_CHUNK]
+    assert len(from_mic) == 10
 
-    # The old connection drains and closes, then the new one's audio plays.
+    # The old connection drains and closes, then the new one's audio plays. While
+    # it drains it gets silence, not audioStreamEnd: a connection whose input stops
+    # holds back the end of its translation (measured 2026-11-11).
     await wait_until(lambda: link1.closed)
+    assert session_module.SILENT_CHUNK in link1.sent
+    assert not link1.ended_stream
     await wait_until(lambda: len(h.played) == 2)
     assert h.played == [VOICE_1, VOICE_2]
 
@@ -517,7 +529,7 @@ async def test_go_away_switches_at_the_deadline_without_a_pause(harness, monkeyp
     link1 = await _started(h)
     link1.push({"goAway": {"timeLeft": "0.3s"}})
     await wait_until(lambda: len(h.factory.links) == 2)
-    await wait_until(lambda: link1.ended_stream, timeout=2)
+    await wait_until(lambda: link1.closed, timeout=2)
     h.mic.feed(LOUD)
     await wait_until(lambda: len(h.factory.links[1].sent) == 1)
     assert h.session.stats.planned_switches == 1
@@ -882,7 +894,7 @@ async def test_go_away_drain_ends_after_the_last_audible_audio_despite_silence(
     await wait_until(lambda: len(h.factory.links) == 2)
     link2 = h.factory.links[1]
     h.mic.feed(*[QUIET] * 6)
-    await wait_until(lambda: link1.ended_stream)
+    await wait_until(lambda: len(link2.sent) == 1)  # input moved to the new one
     link1.push(_audio(VOICE_1))  # the end of what it heard
 
     async def keep_sending_silence():
@@ -916,7 +928,7 @@ async def test_go_away_drain_waits_for_the_late_translation_of_the_last_words(
     await wait_until(lambda: len(link1.sent) == 1)
     last_words_at = time.monotonic()
     h.mic.feed(*[QUIET] * 6)
-    await wait_until(lambda: link1.ended_stream)
+    await wait_until(lambda: len(h.factory.links[1].sent) == 1)  # switched
     link1.push(_audio(SILENCE_250MS))
     await asyncio.sleep(0.5)
     assert not link1.closed  # silent so far, but the translation is still coming
@@ -993,9 +1005,10 @@ async def test_go_away_without_a_next_connection_closes_the_old_one_at_a_pause(
     link1.push({"goAway": {"timeLeft": "2s"}})
     await wait_until(lambda: len(h.factory.calls) >= 2)
     h.mic.feed(*[QUIET] * 6)  # a pause
-    await wait_until(lambda: link1.ended_stream, timeout=3)
+    await wait_until(lambda: h.session._input_run is None, timeout=3)
     h.factory.refuse = None  # the old connection is going away: room for a new one
     await wait_until(lambda: link1.closed, timeout=3)
+    assert not link1.ended_stream  # it drained with silence instead
     spoken = [_chunk(3000, i) for i in range(1, 4)]
     h.mic.feed(*spoken)
     await wait_until(lambda: len(h.factory.links) == 2, timeout=3)
@@ -1053,9 +1066,13 @@ async def test_the_gate_closes_after_the_tail_with_audio_stream_end(harness):
     await h.session.aclose()
 
 
-async def test_a_gate_closed_during_a_reconnect_ends_the_stream_on_the_new_connection(
-    harness,
+async def test_speech_that_ended_during_a_reconnect_gets_its_answer_before_the_stream_ends(
+    harness, monkeypatch
 ):
+    """The gate closed while there was no connection. When the kept speech goes out
+    on the new connection the gate opens again, so Gemini keeps getting audio until
+    it has spoken the translation; only then the stream ends."""
+    monkeypatch.setattr(session_module, "GATE_REPLY_WAIT_SEC", 0.4)
     h = harness
     link1 = await _started(h)
     h.mic.feed(LOUD)
@@ -1069,7 +1086,243 @@ async def test_a_gate_closed_during_a_reconnect_ends_the_stream_on_the_new_conne
     gate.set()
     await wait_until(lambda: len(h.factory.links) == 2)
     link2 = h.factory.links[1]
-    h.mic.feed(QUIET)  # any chunk: the kept audio goes out, then the end marker
+    h.mic.feed(QUIET)  # any chunk: the kept audio goes out
+    await wait_until(lambda: len(link2.sent) == 21)
+    h.mic.feed(QUIET)  # still waiting for the translation: sent, no end marker
+    await wait_until(lambda: len(link2.sent) == 22)
+    assert not link2.ended_stream
+    await asyncio.sleep(0.5)  # no translation came for GATE_REPLY_WAIT_SEC
+    h.mic.feed(QUIET)
     await wait_until(lambda: link2.ended_stream)
-    assert len(link2.sent) == 21
+    assert len(link2.sent) == 23
+    await h.session.aclose()
+
+
+# --- The gate waits for Gemini to finish speaking (2026-11-11) ---------------------
+
+
+async def _feed_quiet_for(h, seconds: float) -> None:
+    """Quiet mic audio in real time (a chunk every 20 ms, like a fast microphone)."""
+    until = time.monotonic() + seconds
+    while time.monotonic() < until:
+        h.mic.feed(QUIET)
+        await asyncio.sleep(0.02)
+
+
+async def test_the_gate_stays_open_while_gemini_is_still_speaking(harness, monkeypatch):
+    """The hands-on test heard translations stop halfway and go on seconds later:
+    the input stopped 2 s after the speech while Gemini was still speaking, and
+    Gemini holds back the rest until audio arrives again. So the (quiet) mic audio
+    keeps going, and audioStreamEnd waits, until the translation has gone quiet."""
+    monkeypatch.setattr(session_module, "GATE_REPLY_IDLE_SEC", 0.3)
+    monkeypatch.setattr(session_module, "GATE_REPLY_WAIT_SEC", 5.0)
+    h = harness
+    link = await _started(h)
+    h.mic.feed(LOUD, *[QUIET] * 20)  # speech, then the 2 s tail
+    await wait_until(lambda: len(link.sent) == 21)
+    assert not link.ended_stream  # the tail alone no longer closes the gate
+
+    async def keep_translating():
+        for _ in range(8):  # Gemini speaks the translation for another 0.4 s
+            link.push(_audio(VOICE_1))
+            await asyncio.sleep(0.05)
+
+    speaking = asyncio.create_task(keep_translating())
+    await _feed_quiet_for(h, 0.4)
+    await speaking
+    assert not link.ended_stream  # still speaking a moment ago
+    sent_while_speaking = len(link.sent)
+    assert sent_while_speaking > 21  # the quiet mic audio kept flowing meanwhile
+    await _feed_quiet_for(h, 0.5)  # the translation has been quiet for 0.3 s
+    await wait_until(lambda: link.ended_stream)
+    assert h.session.stats.stream_ends == 1
+    count = len(link.sent)
+    h.mic.feed(*[QUIET] * 5)  # after that, silence is not sent
+    await asyncio.sleep(0.1)
+    assert len(link.sent) == count
+    await h.session.aclose()
+
+
+async def test_the_gate_waits_for_a_translation_that_has_not_started(
+    harness, monkeypatch
+):
+    """A short phrase: its translation starts about 2 s after it. The stream must
+    not end just before (Gemini then splits the translation); without any
+    translation (a noise) it ends GATE_REPLY_WAIT_SEC after the sound."""
+    monkeypatch.setattr(session_module, "GATE_REPLY_IDLE_SEC", 0.2)
+    monkeypatch.setattr(session_module, "GATE_REPLY_WAIT_SEC", 0.5)
+    h = harness
+    link = await _started(h)
+    h.mic.feed(LOUD, *[QUIET] * 20)
+    await wait_until(lambda: len(link.sent) == 21)
+    await _feed_quiet_for(h, 0.25)
+    assert not link.ended_stream  # no translation yet, but it may still come
+    await _feed_quiet_for(h, 0.4)
+    await wait_until(lambda: link.ended_stream)  # nothing came: it was a noise
+    await h.session.aclose()
+
+
+async def test_the_gate_closes_after_the_longest_tail_even_if_gemini_keeps_speaking(
+    harness, monkeypatch
+):
+    monkeypatch.setattr(session_module, "GATE_REPLY_IDLE_SEC", 5.0)
+    monkeypatch.setattr(session_module, "GATE_REPLY_WAIT_SEC", 5.0)
+    monkeypatch.setattr(session_module, "GATE_MAX_TAIL_SEC", 0.4)
+    h = harness
+    link = await _started(h)
+    h.mic.feed(LOUD, *[QUIET] * 20)
+    await wait_until(lambda: len(link.sent) == 21)
+
+    async def never_stop():
+        while not link.ended_stream:
+            link.push(_audio(VOICE_1))
+            await asyncio.sleep(0.05)
+
+    speaking = asyncio.create_task(never_stop())
+    await _feed_quiet_for(h, 0.6)
+    await wait_until(lambda: link.ended_stream)
+    await speaking
+    await h.session.aclose()
+
+
+async def test_speaking_again_keeps_the_gate_open_without_ending_the_stream(
+    harness, monkeypatch
+):
+    monkeypatch.setattr(session_module, "GATE_REPLY_IDLE_SEC", 0.2)
+    monkeypatch.setattr(session_module, "GATE_REPLY_WAIT_SEC", 0.3)
+    h = harness
+    link = await _started(h)
+    h.mic.feed(LOUD, *[QUIET] * 25, LOUD)  # a 2.5 s pause, then more speech
+    await wait_until(lambda: len(link.sent) == 27)
+    assert not link.ended_stream
+    assert h.session.stats.gate_opens == 1
+    await h.session.aclose()
+
+
+# --- Captions never hold up the audio; diagnostics (2026-11-11) --------------------
+
+
+async def test_audio_is_not_held_up_by_a_slow_caption(harness):
+    """Captions have their own task: a text stream that is slow to send (a busy
+    data channel) must not delay the translated audio behind it."""
+    h = harness
+    release = asyncio.Event()
+    send_caption = h.participant.stream_text
+
+    async def slow_stream_text(**kwargs):
+        await release.wait()
+        return await send_caption(**kwargs)
+
+    h.participant.stream_text = slow_stream_text
+    link = await _started(h)
+    message = _output("こんにちは。")
+    message["serverContent"].update(_audio(VOICE_1)["serverContent"])
+    link.push(message)
+    link.push(_audio(VOICE_2))
+    await wait_until(lambda: h.played == [VOICE_1, VOICE_2])
+    assert h.participant.sent == []  # the caption is still on its way
+    release.set()
+    await wait_until(lambda: len(h.participant.sent) == 1)
+    assert h.participant.sent[0]["text"] == "こんにちは。"
+    await h.session.aclose()
+
+
+async def test_captions_keep_their_order(harness):
+    h = harness
+    link = await _started(h)
+    for text in ["一、", "二、", "三。", "四。"]:
+        link.push(_output(text))
+    await wait_until(lambda: len(h.participant.sent) == 4)
+    assert [c["text"] for c in h.participant.sent] == ["一、", "二、", "三。", "四。"]
+    assert [c["final"] for c in h.participant.sent] == [
+        "false",
+        "false",
+        "true",
+        "true",
+    ]
+    await h.session.aclose()
+
+
+async def test_a_mid_sentence_pause_is_counted_even_with_an_empty_transcription_between(
+    harness, monkeypatch
+):
+    """Gemini sends transcriptions without text while it has nothing to say. They
+    finish the caption, but must not hide that the translation stopped halfway."""
+    monkeypatch.setattr(session_module, "MID_SENTENCE_PAUSE_SEC", 0.3)
+    h = harness
+    link = await _started(h)
+    link.push(_output("你聽"))
+    await wait_until(lambda: h.session.stats.captions_sent == 1)
+    link.push(_output(None))  # an empty transcription: the caption is finished
+    await asyncio.sleep(0.4)
+    link.push(_output("得到我嗎？"))  # noqa: RUF001
+    await wait_until(lambda: h.session.stats.mid_sentence_pauses == 1)
+    await h.session.aclose()
+
+
+async def test_a_lagging_output_pump_is_measured(harness):
+    """Translated audio handed to LiveKit long after Gemini sent it (a slow send or
+    a burst): the worst case is kept for the status line."""
+    h = harness
+    await _started(h)
+    event = parse_server_message(_audio(VOICE_1))
+    event.received_at = time.monotonic() - 2.0
+    await h.session._handle_event(event)
+    assert 2.0 <= h.session.stats.max_output_lag < 3.0
+    silent = parse_server_message(_audio(SILENCE_250MS))
+    silent.received_at = time.monotonic() - 9.0  # silence does not count
+    await h.session._handle_event(silent)
+    assert h.session.stats.max_output_lag < 3.0
+    assert h.session.stats.summary()["max_output_lag"] >= 2.0
+    await h.session.aclose()
+
+
+async def test_diagnostic_warnings_are_rate_limited(harness, caplog):
+    h = harness
+    with caplog.at_level("WARNING", logger="translator.session"):
+        h.session._warn("slow_audio_send", "sending audio to Gemini took %.1fs", 0.7)
+        h.session._warn("slow_audio_send", "sending audio to Gemini took %.1fs", 0.9)
+        h.session._warn("output_lag", "translated audio is going out %.1fs late", 2.0)
+    messages = [record.getMessage() for record in caplog.records]
+    assert messages == [
+        "speaker->ja: sending audio to Gemini took 0.7s",
+        "speaker->ja: translated audio is going out 2.0s late",
+    ]
+
+
+async def test_the_pause_log_tells_a_speakers_own_pause_from_a_stalled_translation(
+    harness, monkeypatch, caplog
+):
+    """Did the speaker stop and start again around the pause, or did they keep
+    talking while the translation stood still? The log line says which. The quiet
+    before the speaker's first words is not a pause."""
+    monkeypatch.setattr(session_module, "MID_SENTENCE_PAUSE_SEC", 0.2)
+    monkeypatch.setattr(session_module, "SPEAKER_PAUSE_LOOKBACK_SEC", 0.1)
+    h = harness
+    link = await _started(h)
+    with caplog.at_level("WARNING", logger="translator.session"):
+        # 1. After a quiet spell the speaker talks without a break; the translation
+        #    stops for a moment.
+        h.mic.feed(*[QUIET] * 12, LOUD, LOUD)
+        await wait_until(lambda: len(link.sent) == 7)  # pre-roll + the speech
+        await asyncio.sleep(0.3)
+        link.push(_output("今日は"))
+        await wait_until(lambda: h.session.stats.captions_sent == 1)
+        await asyncio.sleep(0.3)
+        h.mic.feed(LOUD)
+        link.push(_output("会議です。"))
+        await wait_until(lambda: h.session.stats.mid_sentence_pauses == 1)
+        # 2. The speaker pauses for 1.5 s in the middle of the next sentence.
+        link.push(_output("次に"))
+        await wait_until(lambda: h.session.stats.captions_sent == 3)
+        h.mic.feed(*[QUIET] * 15, LOUD)
+        await asyncio.sleep(0.3)
+        link.push(_output("売上を見ます。"))
+        await wait_until(lambda: h.session.stats.mid_sentence_pauses == 2)
+    pauses = [
+        r.getMessage() for r in caplog.records if "translation paused" in r.getMessage()
+    ]
+    assert len(pauses) == 2
+    assert "the speaker kept talking" in pauses[0]
+    assert "the speaker had paused 1.5s" in pauses[1]
     await h.session.aclose()

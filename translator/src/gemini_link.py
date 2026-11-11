@@ -274,6 +274,9 @@ class ServerEvent:
     # measured: 25 + 25 per second of audio sent, none while nothing is sent).
     tokens_in: int = 0
     tokens_out: int = 0
+    # When the message arrived (time.monotonic(); 0.0 = not recorded). The output
+    # pump handles events later, in order: diagnostics compare the two.
+    received_at: float = 0.0
 
 
 def _count(value: object) -> int:
@@ -420,7 +423,9 @@ class GeminiLink:
                 except (TypeError, ValueError):
                     continue
                 if isinstance(msg, dict):
-                    yield parse_server_message(msg)
+                    event = parse_server_message(msg)
+                    event.received_at = self.last_message_at
+                    yield event
         except ConnectionClosed as exc:
             err = classify_exception(exc)
             if err.kind == "closed" and err.code in (1000, 1001):

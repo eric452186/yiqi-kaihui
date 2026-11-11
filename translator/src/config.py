@@ -136,6 +136,25 @@ GATE_RMS_THRESHOLD = 250.0
 GATE_PREROLL_MS = 500
 GATE_TAIL_MS = 2000
 
+# The gate must not close while Gemini is still speaking the translation (measured
+# 2026-11-11 after the user's hands-on test heard translations stop halfway and
+# continue seconds later). Gemini's output follows its input: when the input stops
+# before the translation is finished (with or without audioStreamEnd), the end of
+# the translation is held back until audio arrives again, i.e. until the speaker
+# makes a sound; and the next phrase then often starts with an early fragment and a
+# pause. With input that kept flowing until the translation was done, 8 of 8 runs
+# were as smooth as with input that never stops. So after the speaker went quiet the
+# (quiet) mic audio keeps going until
+# - Gemini's audible translation has been quiet for GATE_REPLY_IDLE_SEC, or
+# - no audible translation came at all for GATE_REPLY_WAIT_SEC after the last speech
+#   (a noise, or a very short utterance whose translation starts ~2 s after it), or
+# - GATE_MAX_TAIL_SEC passed since the last speech (never keep streaming for good),
+# and only then audioStreamEnd is sent. Costs about 2 more seconds of audio per
+# utterance (GATE_TAIL_MS alone closed the gate 2 s after the speech).
+GATE_REPLY_IDLE_SEC = 1.5
+GATE_REPLY_WAIT_SEC = 4.0
+GATE_MAX_TAIL_SEC = 20.0
+
 # Live Translate streams its output in real time and never stops: while nobody
 # speaks (also after audioStreamEnd) it keeps sending 250 ms chunks of digital
 # silence, four a second (measured 2026-11-11). A chunk whose samples all stay
@@ -181,7 +200,10 @@ GOAWAY_SAFETY_SEC = 2.0
 # DRAIN_MAX_SEC). Measured 2026-11-11: the last audible translation came up to 2.9 s
 # after the last loud input, after a 1.5 s silent gap when a short phrase followed a
 # pause, so "1.5 s without audio" alone could cut off the last words. Its audio and
-# captions play before the new connection's.
+# captions play before the new connection's. While it drains it is sent silence
+# (not audioStreamEnd): a connection whose input stops holds back the end of the
+# translation (see GATE_REPLY_IDLE_SEC), and for a connection about to be closed
+# that end would be lost.
 DRAIN_IDLE_SEC = 1.5
 DRAIN_AFTER_SPEECH_SEC = 4.5
 DRAIN_MAX_SEC = 8.0
@@ -223,9 +245,29 @@ QUOTA_RETRY_SEC = [15.0, 30.0, 60.0]
 # How often the router re-reads the Gemini key/model (ENV_FILE).
 CONFIG_POLL_SEC = 2.0
 
-# The detected source language shown to listeners is the one detected most often
-# across all of a speaker's sessions in this window (source_language.py).
+# For a speaker who chose no language (原文), the source language shown to listeners
+# is the one detected most often across all of the speaker's sessions in this window
+# (source_language.py). A speaker who chose a language is shown with that language.
 SOURCE_LANG_WINDOW_SEC = 8.0
+
+# --- Diagnostics (2026-11-11: "the translation stops halfway") ---
+
+# A translated text piece that comes this long after the previous one, which left
+# its sentence unfinished, is logged as a pause in the middle of a sentence.
+MID_SENTENCE_PAUSE_SEC = 1.5
+# Translated audio/captions handed to LiveKit this long after they arrived from
+# Gemini (the output pump is behind: slow sending, or a burst from Gemini).
+OUTPUT_LAG_WARN_SEC = 1.5
+# One send (audio to Gemini, or one caption to LiveKit) that takes this long.
+SLOW_SEND_SEC = 0.5
+# At most one warning of each kind per translation in this many seconds.
+DIAGNOSTIC_LOG_INTERVAL_SEC = 10.0
+# The agent itself standing still (no CPU time, or something blocking its event
+# loop) pauses every translation in the room: a timer that should fire every
+# LOOP_STALL_CHECK_SEC and is this late is logged, so a pause that listeners heard
+# can be told apart from Gemini pausing.
+LOOP_STALL_CHECK_SEC = 0.5
+LOOP_STALL_WARN_SEC = 1.0
 
 # --- Statistics ---
 

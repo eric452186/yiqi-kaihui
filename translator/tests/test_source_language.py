@@ -1,4 +1,5 @@
-"""The speaker's detected language, shared by all of the speaker's sessions."""
+"""The speaker's language as listeners see it: the speaker's own chosen language, or
+(for a speaker on 原文) the detected one, shared by all of the speaker's sessions."""
 
 from __future__ import annotations
 
@@ -14,8 +15,34 @@ def test_base_language():
     assert base_language(None) is None
 
 
-def test_the_language_detected_most_often_wins():
+# --- A speaker who chose a language -------------------------------------------------
+
+
+def test_a_chosen_language_wins_over_every_detection():
+    """The hands-on tests (2026-11-11): the speaker chose 繁體中文 and spoke Chinese;
+    one session detected "vi", another "en", for minutes. Listeners must see 中文."""
     lang = SpeakerLanguage()
+    assert lang.set_own_language("zh-Hant", now=0.0) is True
+    assert lang.current == "zh"  # known before the speaker says anything
+    for t, wrong in enumerate(["vi", "en", "vi", "vi", "en", "vi"]):
+        assert lang.report(wrong, now=float(t)) is False
+        assert lang.current == "zh"
+
+
+def test_changing_the_chosen_language_changes_the_label_at_once():
+    lang = SpeakerLanguage()
+    lang.set_own_language("zh-Hant", now=0.0)
+    assert lang.set_own_language("en", now=1.0) is True
+    assert lang.current == "en"
+    assert lang.set_own_language("en", now=2.0) is False  # nothing changed
+
+
+# --- A speaker on 原文: the detected language ---------------------------------------
+
+
+def test_without_a_chosen_language_the_most_detected_language_wins():
+    lang = SpeakerLanguage()
+    assert lang.current is None
     assert lang.report("zh", now=0.0) is True
     assert lang.current == "zh"
     lang.report("zh", now=0.5)
@@ -24,6 +51,20 @@ def test_the_language_detected_most_often_wins():
     lang.report("en", now=1.5)  # a tie keeps the current language
     assert lang.current == "zh"
     assert lang.report("en", now=2.0) is True  # the speaker really switched
+    assert lang.current == "en"
+
+
+def test_a_tie_between_other_languages_goes_to_the_most_recent():
+    lang = SpeakerLanguage()
+    lang.set_own_language("ko", now=0.0)
+    lang.report("en", now=1.0)
+    lang.report("ja", now=2.0)
+    assert lang.current == "ko"
+    # The speaker picks 原文: en and ja have one vote each and neither is the
+    # current language, so the more recent one shows.
+    lang.set_own_language(None, now=3.0)
+    assert lang.current == "ja"
+    lang.report("en", now=4.0)  # en now leads
     assert lang.current == "en"
 
 
@@ -37,55 +78,40 @@ def test_old_detections_expire_but_the_last_language_stays():
     assert lang.current == "en"
 
 
-def test_the_hands_on_test_case_vietnamese_is_ignored():
-    """2026-11-11: speaker chose 繁體中文, listeners English and Korean. For the same
-    sentence the English session said "vi" and the Korean one said "en"."""
+def test_any_detected_language_can_show_for_a_speaker_on_original():
+    """No chosen language means no better answer than what Gemini detected, even a
+    language nobody in the meeting chose (the speaker may really speak it)."""
     lang = SpeakerLanguage()
-    lang.set_context("zh-Hant", ["zh-Hant", "en", "ko"])
-    lang.report("vi", now=0.0)  # nobody in the meeting chose Vietnamese
-    lang.report("en", now=0.1)
-    lang.report("vi", now=0.5)
+    lang.set_own_language(None, now=0.0)
+    lang.report("vi", now=0.0)
+    assert lang.current == "vi"
+
+
+# --- Switching between the two ------------------------------------------------------
+
+
+def test_switching_to_original_uses_the_recent_detections():
+    lang = SpeakerLanguage()
+    lang.set_own_language("zh-Hant", now=0.0)
+    lang.report("en", now=1.0)
+    lang.report("en", now=2.0)
+    assert lang.current == "zh"
+    assert lang.set_own_language(None, now=3.0) is True  # the speaker picked 原文
     assert lang.current == "en"
 
 
-def test_only_languages_nobody_chose_means_unknown():
+def test_switching_to_original_without_recent_detections_keeps_the_label():
     lang = SpeakerLanguage()
-    lang.set_context("zh-Hant", ["zh-Hant", "en"])
-    lang.report("zh", now=0.0)
-    assert lang.current == "zh"
-    lang.report("vi", now=20.0)
-    lang.report("vi", now=20.5)
-    assert lang.current is None  # listeners see 翻譯中, not a wrong language
-
-
-def test_someone_chose_original_so_any_language_counts():
-    lang = SpeakerLanguage()
-    lang.set_context("zh-Hant", None)
-    lang.report("vi", now=0.0)
-    assert lang.current == "vi"
-
-
-def test_a_tie_prefers_the_speakers_own_language():
-    """When the current language is not among the leaders (here: unknown, after
-    only a language nobody chose), the speaker's own language wins a tie."""
-    lang = SpeakerLanguage()
-    lang.set_context("ja", ["ja", "en"], now=0.0)
-    lang.report("vi", now=0.0)
-    assert lang.current is None
-    lang.set_context("ja", None, now=0.1)  # someone switched to 原文: vi counts now
-    assert lang.current == "vi"
-    lang.report("en", now=0.2)
-    lang.report("ja", now=0.3)  # vi, en, ja: one vote each, vi stays (current)
-    assert lang.current == "vi"
-    lang.set_context("ja", ["ja", "en"], now=0.4)  # vi drops out: en and ja tie
+    lang.set_own_language("zh-Hant", now=0.0)
+    assert lang.set_own_language(None, now=60.0) is False
+    assert lang.current == "zh"  # until something is detected
+    lang.report("ja", now=61.0)
     assert lang.current == "ja"
 
 
-def test_the_meeting_changing_recomputes_the_language():
+def test_choosing_a_language_again_overrides_the_detected_one():
     lang = SpeakerLanguage()
-    lang.set_context("zh-Hant", None, now=0.0)  # someone chose 原文
     lang.report("vi", now=0.0)
     assert lang.current == "vi"
-    # That person picked 英文: now Vietnamese is not a language of the meeting.
-    assert lang.set_context("zh-Hant", ["zh-Hant", "en"], now=0.5) is True
-    assert lang.current is None
+    assert lang.set_own_language("zh-Hans", now=1.0) is True
+    assert lang.current == "zh"

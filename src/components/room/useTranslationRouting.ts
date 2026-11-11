@@ -47,7 +47,9 @@ function getServerSnapshot(): TranslationRouting {
   return EMPTY;
 }
 
-// 這些事件發生時重新計算：參與者進出、lang 改變、音軌發布／訂閱、誰在說話、重新連線。
+// 這些事件發生時重新計算：參與者進出、lang 改變、音軌發布／訂閱、麥克風開關、重新連線。
+// （麥克風開關是參與者資料的一部分，沒訂閱那個人的聲音也會收到；「誰在說話」則只有訂閱了
+// 那個人任何一條影音才收得到，所以聽音規則不依賴它。）
 const ROUTING_EVENTS = [
   RoomEvent.ParticipantConnected,
   RoomEvent.ParticipantDisconnected,
@@ -57,7 +59,8 @@ const ROUTING_EVENTS = [
   RoomEvent.TrackSubscribed,
   RoomEvent.TrackUnsubscribed,
   RoomEvent.TrackSubscriptionFailed,
-  RoomEvent.ActiveSpeakersChanged,
+  RoomEvent.TrackMuted,
+  RoomEvent.TrackUnmuted,
   RoomEvent.ConnectionStateChanged,
   RoomEvent.Reconnected,
 ] as const;
@@ -71,7 +74,6 @@ function createRoutingStore(room: Room, myLang: PreferredLang) {
   let snapshotKey = "";
   const listeners = new Set<() => void>();
   let waitStartedAt = new Map<string, number>();
-  let previousTranslationTracks: ReadonlySet<string> = new Set<string>();
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const update = () => {
@@ -96,17 +98,14 @@ function createRoutingStore(room: Room, myLang: PreferredLang) {
       speakers: people.map((participant) => ({
         identity: participant.identity,
         lang: participant.attributes[PARTICIPANT_LANG_ATTR],
-        speaking: participant.isSpeaking,
         micOn: participant.isMicrophoneEnabled,
       })),
       agentPresent,
       translationTracks,
-      previousTranslationTracks,
       waitStartedAt,
       now: Date.now(),
     });
     waitStartedAt = plan.waitStartedAt;
-    previousTranslationTracks = translationTracks;
 
     // 套用訂閱：只有「想不想訂閱」改變時才送出請求。
     const subscribedAudio: SubscribedAudio[] = [];
@@ -161,7 +160,7 @@ function createRoutingStore(room: Room, myLang: PreferredLang) {
       for (const listener of listeners) listener();
     }
 
-    // 有講者正在等譯音：到 5 秒時再算一次（決定要不要改播原聲）。
+    // 有講者（麥克風開著）正在等譯音：到 5 秒時再算一次（決定要不要改播原聲）。
     if (plan.nextCheckAt !== null) {
       timer = setTimeout(update, Math.max(0, plan.nextCheckAt - Date.now()));
     }

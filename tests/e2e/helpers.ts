@@ -267,21 +267,35 @@ export function agentProcessIds(): number[] {
   return [...ids];
 }
 
-/** 暫停翻譯 Agent 的所有行程 seconds 秒再繼續（一定會繼續，即使中途出錯）。 */
-export async function pauseAgentProcesses(page: Page, seconds: number): Promise<void> {
+/**
+ * 暫停翻譯 Agent 的所有行程（SIGSTOP）：Agent 還在房間裡，但什麼都不做（不會開新的翻譯、
+ * 不會發布譯音）。回傳被暫停的行程，一定要再用 continueAgentProcesses 讓它們繼續。
+ */
+export function stopAgentProcesses(): number[] {
   const ids = agentProcessIds();
   if (ids.length === 0) throw new Error("找不到翻譯 Agent 的行程：請確認 pnpm run dev 有在跑");
+  for (const pid of ids) process.kill(pid, "SIGSTOP");
+  return ids;
+}
+
+/** 讓 stopAgentProcesses 暫停的行程繼續（SIGCONT）。 */
+export function continueAgentProcesses(ids: readonly number[]): void {
+  for (const pid of ids) {
+    try {
+      process.kill(pid, "SIGCONT");
+    } catch {
+      // 行程已經結束
+    }
+  }
+}
+
+/** 暫停翻譯 Agent 的所有行程 seconds 秒再繼續（一定會繼續，即使中途出錯）。 */
+export async function pauseAgentProcesses(page: Page, seconds: number): Promise<void> {
+  const ids = stopAgentProcesses();
   try {
-    for (const pid of ids) process.kill(pid, "SIGSTOP");
     await page.waitForTimeout(seconds * 1000);
   } finally {
-    for (const pid of ids) {
-      try {
-        process.kill(pid, "SIGCONT");
-      } catch {
-        // 行程已經結束
-      }
-    }
+    continueAgentProcesses(ids);
   }
 }
 

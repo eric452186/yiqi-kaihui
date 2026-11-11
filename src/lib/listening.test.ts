@@ -8,6 +8,7 @@ import {
   planListening,
   shouldSubscribe,
   translationChipFor,
+  translationSourceLang,
   translationTrackName,
   type ListeningInput,
   type ListenMode,
@@ -21,8 +22,9 @@ const B = "speaker-b";
 const ME = "me";
 const T0 = 1_000_000;
 
-function speaker(identity: string, lang: string | undefined, speaking = false): RemoteSpeaker {
-  return { identity, lang, speaking };
+/** 一位遠端講者；micOn＝麥克風開著（預設關著）。 */
+function speaker(identity: string, lang: string | undefined, micOn = false): RemoteSpeaker {
+  return { identity, lang, micOn };
 }
 
 function plan(input: Partial<ListeningInput>) {
@@ -137,23 +139,25 @@ describe("planListening：語言規則", () => {
   });
 });
 
-describe("planListening：備援", () => {
+describe("planListening：備援（看講者的麥克風，不看「正在說話」）", () => {
   const txA = translationTrackName(A, "ja");
 
-  it("翻譯 Agent 不在房間：立刻改播原聲（不用等講者開口）", () => {
-    const result = plan({ speakers: [speaker(A, "zh-Hant")], agentPresent: false });
-    expect(modeOf(result)).toBe("fallback");
-    expect(result.nextCheckAt).toBeNull();
+  it("翻譯 Agent 不在房間：立刻改播原聲（講者麥克風關著也一樣）", () => {
+    for (const micOn of [true, false]) {
+      const result = plan({ speakers: [speaker(A, "zh-Hant", micOn)], agentPresent: false });
+      expect(modeOf(result)).toBe("fallback");
+      expect(result.nextCheckAt).toBeNull();
+    }
   });
 
-  it("Agent 在、還沒有譯音、講者沒說話：先不播、不計時", () => {
+  it("Agent 在、還沒有譯音、講者麥克風關著：先不播、不計時", () => {
     const result = plan({ speakers: [speaker(A, "zh-Hant", false)] });
     expect(result.speakers.get(A)).toEqual({ mode: "waiting", trackName: null });
     expect(result.waitStartedAt.size).toBe(0);
     expect(result.nextCheckAt).toBeNull();
   });
 
-  it("講者開口開始計時：未滿 5 秒先不播，滿 5 秒改播原聲", () => {
+  it("講者麥克風開著就開始計時（不必等他開口）：未滿 5 秒先不播，滿 5 秒改播原聲", () => {
     const started = plan({ speakers: [speaker(A, "zh-Hant", true)] });
     expect(modeOf(started)).toBe("waiting");
     expect(started.waitStartedAt.get(txA)).toBe(T0);
@@ -176,60 +180,109 @@ describe("planListening：備援", () => {
     expect(timedOut.nextCheckAt).toBeNull();
   });
 
-  it("Agent 撤下我正在聽的譯音、講者麥克風開著：馬上開始計時，不必等 LiveKit 判斷講者在說話", () => {
-    // 使用者實測（2026-11-11）：金鑰改錯後 Agent 撤下譯音，真人講話卻沒有改播原聲。
-    const quiet = { ...speaker(A, "zh-Hant", false), micOn: true };
-    const withdrawn = plan({ speakers: [quiet], previousTranslationTracks: new Set([txA]) });
+  it("譯音從沒出現過（講者開麥克風時翻譯就已經出不來）：開麥克風 5 秒後備援", () => {
+    // 使用者 2026-11-11 重測：講者靜音時翻譯已關掉，金鑰改錯後才開麥克風，譯音一次都沒出現；
+    // 講者關著鏡頭，LiveKit 不會告訴聽者他在說話。以前會一直等（沒聲音、沒有「無法翻譯」）。
+    const muted = plan({ speakers: [speaker(A, "zh-Hant", false)] });
+    expect(muted.waitStartedAt.size).toBe(0);
+    const unmuted = plan({
+      speakers: [speaker(A, "zh-Hant", true)],
+      waitStartedAt: muted.waitStartedAt,
+      now: T0 + 20_000,
+    });
+    expect(modeOf(unmuted)).toBe("waiting");
+    expect(unmuted.nextCheckAt).toBe(T0 + 20_000 + FALLBACK_WAIT_MS);
+    const later = plan({
+      speakers: [speaker(A, "zh-Hant", true)],
+      waitStartedAt: unmuted.waitStartedAt,
+      now: T0 + 20_000 + FALLBACK_WAIT_MS,
+    });
+    expect(modeOf(later)).toBe("fallback");
+  });
+
+  it("Agent 撤下我正在聽的譯音、講者麥克風開著：從那一刻開始計時", () => {
+    const translating = plan({
+      speakers: [speaker(A, "zh-Hant", true)],
+      translationTracks: new Set([txA]),
+    });
+    expect(modeOf(translating)).toBe("translation");
+    expect(translating.waitStartedAt.size).toBe(0);
+    const withdrawn = plan({
+      speakers: [speaker(A, "zh-Hant", true)],
+      waitStartedAt: translating.waitStartedAt,
+      now: T0 + 60_000,
+    });
     expect(modeOf(withdrawn)).toBe("waiting");
-    expect(withdrawn.waitStartedAt.get(txA)).toBe(T0);
-    expect(withdrawn.nextCheckAt).toBe(T0 + FALLBACK_WAIT_MS);
+    expect(withdrawn.waitStartedAt.get(txA)).toBe(T0 + 60_000);
     const timedOut = plan({
-      speakers: [quiet],
+      speakers: [speaker(A, "zh-Hant", true)],
       waitStartedAt: withdrawn.waitStartedAt,
-      now: T0 + FALLBACK_WAIT_MS,
+      now: T0 + 60_000 + FALLBACK_WAIT_MS,
     });
     expect(modeOf(timedOut)).toBe("fallback");
   });
 
   it("講者靜音後 Agent 關掉的譯音：不計時（不會冒出「無法翻譯」）", () => {
-    const muted = { ...speaker(A, "zh-Hant", false), micOn: false };
-    const result = plan({ speakers: [muted], previousTranslationTracks: new Set([txA]) });
+    const result = plan({ speakers: [speaker(A, "zh-Hant", false)], now: T0 + 60_000 });
     expect(modeOf(result)).toBe("waiting");
     expect(result.waitStartedAt.size).toBe(0);
     expect(result.nextCheckAt).toBeNull();
   });
 
-  it("譯音一直都沒有（不是剛被撤下）：照舊等講者開口才計時", () => {
-    const quiet = { ...speaker(A, "zh-Hant", false), micOn: true };
-    const result = plan({ speakers: [quiet], previousTranslationTracks: new Set() });
-    expect(result.waitStartedAt.size).toBe(0);
-  });
-
-  it("講者中途停頓不重新計時", () => {
+  it("還沒等滿 5 秒講者就關麥克風：取消計時，再打開時重新計時", () => {
     const started = plan({ speakers: [speaker(A, "zh-Hant", true)] });
-    const paused = plan({
+    const muted = plan({
       speakers: [speaker(A, "zh-Hant", false)],
       waitStartedAt: started.waitStartedAt,
       now: T0 + 3_000,
     });
-    expect(modeOf(paused)).toBe("waiting");
-    expect(paused.waitStartedAt.get(txA)).toBe(T0);
-    const later = plan({
+    expect(modeOf(muted)).toBe("waiting");
+    expect(muted.waitStartedAt.size).toBe(0);
+    expect(muted.nextCheckAt).toBeNull();
+    // 過了原本的 5 秒也不會變成備援。
+    const stillMuted = plan({
       speakers: [speaker(A, "zh-Hant", false)],
-      waitStartedAt: paused.waitStartedAt,
-      now: T0 + FALLBACK_WAIT_MS,
+      waitStartedAt: muted.waitStartedAt,
+      now: T0 + FALLBACK_WAIT_MS + 1_000,
     });
-    expect(modeOf(later)).toBe("fallback");
+    expect(modeOf(stillMuted)).toBe("waiting");
+    const unmuted = plan({
+      speakers: [speaker(A, "zh-Hant", true)],
+      waitStartedAt: stillMuted.waitStartedAt,
+      now: T0 + 30_000,
+    });
+    expect(unmuted.waitStartedAt.get(txA)).toBe(T0 + 30_000);
+  });
+
+  it("已經備援後講者關麥克風再打開：維持備援（翻譯還沒恢復，不必再等 5 秒）", () => {
+    const fallback = plan({
+      speakers: [speaker(A, "zh-Hant", true)],
+      waitStartedAt: new Map([[txA, T0 - FALLBACK_WAIT_MS]]),
+    });
+    expect(modeOf(fallback)).toBe("fallback");
+    const muted = plan({
+      speakers: [speaker(A, "zh-Hant", false)],
+      waitStartedAt: fallback.waitStartedAt,
+      now: T0 + 10_000,
+    });
+    expect(modeOf(muted)).toBe("fallback");
+    const unmuted = plan({
+      speakers: [speaker(A, "zh-Hant", true)],
+      waitStartedAt: muted.waitStartedAt,
+      now: T0 + 40_000,
+    });
+    expect(modeOf(unmuted)).toBe("fallback");
+    expect(unmuted.nextCheckAt).toBeNull();
   });
 
   it("備援會維持到譯音音軌出現，出現後自動切回 AI 譯音", () => {
     const fallback = plan({
-      speakers: [speaker(A, "zh-Hant", false)],
+      speakers: [speaker(A, "zh-Hant", true)],
       waitStartedAt: new Map([[txA, T0 - FALLBACK_WAIT_MS]]),
     });
     expect(modeOf(fallback)).toBe("fallback");
     const stillFallback = plan({
-      speakers: [speaker(A, "zh-Hant", false)],
+      speakers: [speaker(A, "zh-Hant", true)],
       waitStartedAt: fallback.waitStartedAt,
       now: T0 + 60_000,
     });
@@ -265,17 +318,18 @@ describe("planListening：備援", () => {
 
   it("換語言重新計時（計時跟著要等的那條譯音音軌）", () => {
     const fallbackJa = plan({
-      speakers: [speaker(A, "zh-Hant", false)],
+      speakers: [speaker(A, "zh-Hant", true)],
       waitStartedAt: new Map([[txA, T0 - FALLBACK_WAIT_MS]]),
     });
     expect(modeOf(fallbackJa)).toBe("fallback");
     const switchedToKo = plan({
       myLang: "ko",
-      speakers: [speaker(A, "zh-Hant", false)],
+      speakers: [speaker(A, "zh-Hant", true)],
       waitStartedAt: fallbackJa.waitStartedAt,
     });
     expect(modeOf(switchedToKo)).toBe("waiting");
-    expect(switchedToKo.waitStartedAt.size).toBe(0);
+    expect([...switchedToKo.waitStartedAt.keys()]).toEqual([translationTrackName(A, "ko")]);
+    expect(switchedToKo.nextCheckAt).toBe(T0 + FALLBACK_WAIT_MS);
   });
 
   it("不需要翻譯了（講者改成和我同語言）就清掉計時", () => {
@@ -364,7 +418,35 @@ describe("shouldSubscribe", () => {
   });
 });
 
-describe("translationChipFor（Z＝Live Translate 偵測到的原文語言）", () => {
+describe("translationSourceLang（Z＝講者自己選的語言；選原文才用偵測）", () => {
+  it("講者選了語言：就是它，不管偵測到什麼", () => {
+    // 使用者實測：講者選繁體中文、說中文，Gemini 卻偵測成越南文或英文。
+    expect(translationSourceLang("zh-Hant", "vi")).toBe("zh-Hant");
+    expect(translationSourceLang("zh-Hant", null)).toBe("zh-Hant");
+    expect(translationSourceLang("en", "zh")).toBe("en");
+    expect(translationSourceLang("pt-BR", undefined)).toBe("pt-BR");
+  });
+
+  it.each([NATIVE_LANG, undefined, "", "xx"])("講者選原文、沒設定或不認得（%j）：用偵測到的語言", (lang) => {
+    expect(translationSourceLang(lang, "zh")).toBe("zh");
+    expect(translationSourceLang(lang, null)).toBeNull();
+    expect(translationSourceLang(lang, undefined)).toBeNull();
+    expect(translationSourceLang(lang, "")).toBeNull();
+  });
+
+  it("接到標籤：講者選繁體中文 →「翻譯自中文」，還沒有任何字幕也一樣", () => {
+    expect(translationChipFor("translation", translationSourceLang("zh-Hant", undefined))).toEqual({
+      state: "translating",
+      label: "翻譯自中文",
+    });
+    expect(translationChipFor("translation", translationSourceLang(NATIVE_LANG, undefined))).toEqual({
+      state: "translating",
+      label: "翻譯中",
+    });
+  });
+});
+
+describe("translationChipFor（Z＝translationSourceLang 的結果）", () => {
   it.each([
     // Gemini 的 inputTranscription.languageCode 實際是 zh、en、ja 這種主要代碼。
     ["zh", "翻譯自中文"],
@@ -373,12 +455,12 @@ describe("translationChipFor（Z＝Live Translate 偵測到的原文語言）", 
     ["zh-Hant", "翻譯自中文"],
     ["pt-BR", "翻譯自葡萄牙文"],
     ["es-419", "翻譯自西班牙文"],
-  ])("播 AI 譯音、偵測到 %j →「%s」", (detected, label) => {
+  ])("播 AI 譯音、Z＝%j →「%s」", (detected, label) => {
     expect(translationChipFor("translation", detected)).toEqual({ state: "translating", label });
   });
 
   it.each([undefined, null, "", NATIVE_LANG, "ru"])(
-    "播 AI 譯音、還沒偵測到或對不到名稱（%j）→「翻譯中」",
+    "播 AI 譯音、不知道 Z 或對不到名稱（%j）→「翻譯中」",
     (detected) => {
       expect(translationChipFor("translation", detected)).toEqual({
         state: "translating",

@@ -16,8 +16,11 @@ import { strings } from "@/lib/strings";
 /**
  * 一位參與者的畫面（LiveKit 的真實資料）：鏡頭畫面或頭像、名字在左下、
  * 右上是「翻譯自Z」標籤與靜音圖示、說話中有亮框。自己的畫面左右鏡像（跟照鏡子一樣）。
+ *
+ * 亮框＝LiveKit 說他正在說話（而且沒靜音），或我正在聽的他的 AI 譯音現在有聲音
+ * （translatedVoiceActive：聽譯音時不訂閱講者原聲，講者又關鏡頭的話 LiveKit 不會告訴我他在說話）。
  */
-function useTileState(participant: Participant) {
+function useTileState(participant: Participant, translatedVoiceActive = false) {
   const { name, identity } = useParticipantInfo({ participant });
   const [camera] = useParticipantTracks([Track.Source.Camera], participant.identity);
   const cameraMuted = useIsMuted({ participant, source: Track.Source.Camera });
@@ -30,7 +33,7 @@ function useTileState(participant: Participant) {
     displayName,
     camera: showVideo ? camera : undefined,
     micOn: !micMuted,
-    speaking: speaking && !micMuted,
+    speaking: (speaking && !micMuted) || translatedVoiceActive,
   };
 }
 
@@ -39,14 +42,17 @@ export function ParticipantTile({
   width,
   height,
   translationChip = null,
+  translatedVoiceActive = false,
 }: {
   participant: Participant;
   width: number;
   height: number;
   /** 右上的「翻譯自Z」／「翻譯中」／「無法翻譯」標籤（聽音規則決定）。 */
   translationChip?: TranslationChipState | null;
+  /** 我正在聽的他的 AI 譯音現在有聲音（亮框）。 */
+  translatedVoiceActive?: boolean;
 }) {
-  const { displayName, camera, micOn, speaking } = useTileState(participant);
+  const { displayName, camera, micOn, speaking } = useTileState(participant, translatedVoiceActive);
   const avatarSize = Math.round(Math.min(160, Math.max(48, height * 0.34)));
 
   return (

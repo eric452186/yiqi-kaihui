@@ -314,26 +314,13 @@ def test_single_pair(speaker_lang, listener_lang, expected_session):
         assert sessions == set()
 
 
-# --- The detected source language, shared per speaker (2026-11-11) -----------------
+# --- The speaker's language as listeners see it (2026-11-11) -----------------------
 
 
-def test_meeting_langs_are_the_languages_people_chose():
-    people = [
-        _fake_participant("alice", "zh-Hant"),
-        _fake_participant("bob", "en"),
-        _fake_participant("translator", None, agent=True),  # agents do not count
-    ]
-    assert sorted(_router_with(people)._meeting_langs()) == ["en", "zh-Hant"]
-    people.append(_fake_participant("carol", NATIVE_LANG))  # 原文: anything goes
-    assert _router_with(people)._meeting_langs() is None
-    people[-1] = _fake_participant("carol", None)  # no language yet: same
-    assert _router_with(people)._meeting_langs() is None
-
-
-def test_a_speakers_sessions_share_one_language_without_strays():
-    """The hands-on test: speaker 繁體中文, listeners English and Korean; the
+def test_a_speakers_sessions_share_one_language_and_it_is_their_own_choice():
+    """The hands-on tests: speaker 繁體中文, listeners English and Korean; the
     English session detected "vi", the Korean one "en". Both listeners must see the
-    same label, and not Vietnamese."""
+    same label, the speaker's own language."""
     router = _router_with(
         [
             _fake_participant("alice", "zh-Hant"),
@@ -343,19 +330,132 @@ def test_a_speakers_sessions_share_one_language_without_strays():
     )
     shared = router._speaker_language("alice")
     assert router._speaker_language("alice") is shared
+    assert shared.current == "zh"  # before alice says anything
     shared.report("vi", now=0.0)  # from alice -> en
     shared.report("en", now=0.1)  # from alice -> ko
-    assert shared.current == "en"
+    assert shared.current == "zh"
     router._on_participant_left("alice")
     assert router._speaker_language("alice") is not shared
 
 
-def test_the_language_context_follows_the_meeting():
-    carol = _fake_participant("carol", "ko")
-    router = _router_with([_fake_participant("alice", "zh-Hant"), carol])
+def test_a_speaker_on_original_shows_the_detected_language_until_they_choose_one():
+    alice = _fake_participant("alice", NATIVE_LANG)
+    router = _router_with([alice, _fake_participant("bob", "ko")])
     shared = router._speaker_language("alice")
-    shared.report("vi")
-    assert shared.current is None  # nobody chose Vietnamese
-    carol.attributes = {PARTICIPANT_LANG_ATTR: NATIVE_LANG}  # carol picks 原文
-    router._set_language_context("alice", shared)
-    assert shared.current == "vi"
+    assert shared.current is None
+    shared.report("zh")
+    assert shared.current == "zh"
+    alice.attributes = {PARTICIPANT_LANG_ATTR: "en"}  # alice picks 英文
+    router._sync_own_language("alice", shared)
+    assert shared.current == "en"
+    alice.attributes = {PARTICIPANT_LANG_ATTR: "xx"}  # an unknown value = no choice
+    router._sync_own_language("alice", shared)
+    assert shared.current == "zh"  # the recent detection again
+
+
+async def test_reconcile_updates_the_language_of_every_speaker():
+    alice = _fake_participant("alice", "zh-Hant", mic_muted=True)
+    router = _router_with([alice, _fake_participant("bob", "ja", mic_muted=True)])
+    shared = router._speaker_language("alice")
+    assert shared.current == "zh"
+    alice.attributes = {PARTICIPANT_LANG_ATTR: "fr"}
+    await router._reconcile()
+    assert shared.current == "fr"
+
+
+# --- A session that is closing when its speaker comes back (2026-11-11) ------------
+
+
+async def test_grace_teardown_looks_again_after_closing_a_session(monkeypatch):
+    """A reconcile that wants a key again while its old session is still closing
+    (the speaker unmuted in that moment) must leave the teardown alone - it used to
+    cancel it halfway through aclose(), leaving the old track and its Gemini
+    connection behind - and must not start a second session next to it. When the
+    old one is closed, the teardown asks for another reconcile."""
+    monkeypatch.setattr(router_module, "SESSION_GRACE_SEC", 0.01)
+    speaker = _fake_participant("speaker", "zh-Hant", mic_muted=True)  # muted
+    listener = _fake_participant("listener", "ja", mic_muted=True)
+    router = _router_with([speaker, listener])
+    closing = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def slow_aclose():
+        closing.set()
+        await finish.wait()
+
+    session = MagicMock()
+    session.aclose = slow_aclose
+    key = ("speaker", "ja")
+    router._sessions = {key: session}
+    router._schedule_reconcile = MagicMock()
+    router._grace_tasks[key] = asyncio.create_task(router._grace_teardown(key))
+    await asyncio.wait_for(closing.wait(), timeout=1)
+
+    # The speaker unmutes while the session is closing: this reconcile cannot start
+    # a new one yet, and does not cancel the teardown.
+    speaker.track_publications["pub-sid"].muted = False
+    teardown = router._grace_tasks[key]
+    await router._reconcile()
+    assert key not in router._sessions
+    assert router._grace_tasks.get(key) is teardown
+    await asyncio.sleep(0)
+    assert not teardown.cancelled() and not teardown.done()
+    router._schedule_reconcile.assert_not_called()
+
+    finish.set()
+    await asyncio.wait_for(router._grace_tasks_done(), timeout=1)
+    router._schedule_reconcile.assert_called_once()
+    assert key not in router._grace_tasks
+
+
+async def test_grace_teardown_of_a_session_that_is_wanted_again_does_not_reschedule(
+    monkeypatch,
+):
+    monkeypatch.setattr(router_module, "SESSION_GRACE_SEC", 0.01)
+    speaker = _fake_participant("speaker", "zh-Hant")
+    listener = _fake_participant("listener", "ja", mic_muted=True)
+    router = _router_with([speaker, listener])
+    session = MagicMock()
+    key = ("speaker", "ja")
+    router._sessions = {key: session}
+    router._schedule_reconcile = MagicMock()
+    await router._grace_teardown(key)  # still desired: nothing is closed
+    assert router._sessions == {key: session}
+    router._schedule_reconcile.assert_not_called()
+
+
+def test_room_events_are_logged_without_names(caplog):
+    """Who joined, chose a language or (un)muted, by the first 8 characters of the
+    identity: enough to reconstruct a hands-on test, and never a name."""
+    router = _router_with([])
+    pub = MagicMock()
+    pub.kind = _AUDIO_KIND
+    human = _fake_participant("0123456789abcdef", "zh-Hant")
+    human.name = "Secret Name"
+    agent = _fake_participant("agent-AJ_translator", None, agent=True)
+    with caplog.at_level("INFO", logger="translator.router"):
+        router._log_mic(pub, human, "unmuted")
+        router._log_mic(pub, agent, "unmuted")  # the agent's own tracks: not logged
+    assert [record.getMessage() for record in caplog.records] == [
+        "mic of 01234567 unmuted"
+    ]
+    assert "Secret" not in caplog.text
+
+
+async def test_the_agent_standing_still_is_logged(monkeypatch, caplog):
+    """A pause heard by listeners may come from the agent itself (no CPU time, a
+    blocked event loop) instead of Gemini: the log tells them apart."""
+    import time
+
+    monkeypatch.setattr(router_module, "LOOP_STALL_CHECK_SEC", 0.05)
+    monkeypatch.setattr(router_module, "LOOP_STALL_WARN_SEC", 0.15)
+    router = _router_with([])
+    with caplog.at_level("WARNING", logger="translator.router"):
+        task = asyncio.create_task(router._watch_loop())
+        await asyncio.sleep(0.12)  # two normal rounds: nothing logged
+        assert router._loop_stalls == 0
+        time.sleep(0.4)  # the event loop is blocked
+        await asyncio.sleep(0.1)
+        task.cancel()
+    assert router._loop_stalls == 1
+    assert "stood still for 0." in caplog.text

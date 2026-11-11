@@ -15,10 +15,13 @@ const GAP = 8;
 export function VideoGrid({
   participants,
   translationChips,
+  translatedVoices,
 }: {
   participants: readonly Participant[];
   /** 每個人格子右上的翻譯標籤（key＝identity；沒有就不顯示）。 */
   translationChips?: ReadonlyMap<string, TranslationChipState>;
+  /** 我正在聽 AI 譯音、而且譯音現在有聲音的人（identity）：格子亮框。 */
+  translatedVoices?: ReadonlySet<string>;
 }) {
   const [ref, size] = useElementSize<HTMLDivElement>();
   const layout = computeGridLayout(participants.length, size.width, size.height, GAP);
@@ -40,6 +43,7 @@ export function VideoGrid({
               width={layout.tileWidth}
               height={layout.tileHeight}
               translationChip={translationChips?.get(participant.identity) ?? null}
+              translatedVoiceActive={translatedVoices?.has(participant.identity) ?? false}
             />
           ))}
         </div>

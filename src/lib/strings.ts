@@ -87,7 +87,7 @@ export const strings = {
     micMuted: "麥克風已關閉",
     translatedFrom: (language: string) => `翻譯自${language}`,
     translating: "翻譯中",
-    /** 備援：翻譯 Agent 不在，或講者說話 5 秒還沒有譯音 → 改播原聲。 */
+    /** 備援：翻譯 Agent 不在，或講者麥克風開著 5 秒還沒有譯音 → 改播原聲。 */
     translationUnavailable: "無法翻譯",
     turnOnMic: "開啟麥克風",
     turnOffMic: "關閉麥克風",
