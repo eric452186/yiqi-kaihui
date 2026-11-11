@@ -40,6 +40,8 @@ function createVoiceActivityStore(room: Room) {
   const activity = new Map<string, VoiceActivity>();
   const meters = new Map<MediaStreamTrack, Meter>();
   let context: AudioContext | null = null;
+  /** 正在等它開始運作（resume）的 AudioContext：同一個只等一次。 */
+  let resuming: AudioContext | null = null;
   let timer: ReturnType<typeof setInterval> | undefined;
 
   const publish = (next: ReadonlySet<string>) => {
@@ -50,13 +52,23 @@ function createVoiceActivityStore(room: Room) {
 
   const levelOf = (track: MediaStreamTrack): number => {
     try {
-      context ??= new AudioContext();
-      if (context.state === "suspended") void context.resume().catch(() => {});
+      const current = (context ??= new AudioContext());
+      if (current.state === "suspended" && resuming !== current) {
+        // 瀏覽器還不讓這個分頁分析聲音時，resume() 會一直等到可以為止：同一個 AudioContext
+        // 只等一次，不要每 0.1 秒多留一個等待中的 promise。
+        resuming = current;
+        void current
+          .resume()
+          .catch(() => {})
+          .finally(() => {
+            if (resuming === current) resuming = null;
+          });
+      }
       let meter = meters.get(track);
       if (!meter) {
         // 只接到分析器、不接到喇叭：聲音仍由 RoomAudioRenderer 的 <audio> 播放，不會多播一次。
-        const source = context.createMediaStreamSource(new MediaStream([track]));
-        const analyser = context.createAnalyser();
+        const source = current.createMediaStreamSource(new MediaStream([track]));
+        const analyser = current.createAnalyser();
         analyser.fftSize = 512;
         source.connect(analyser);
         meter = { source, analyser, data: new Float32Array(analyser.fftSize) };
@@ -107,6 +119,7 @@ function createVoiceActivityStore(room: Room) {
     meters.clear();
     void context?.close().catch(() => {});
     context = null;
+    resuming = null;
     publish(EMPTY);
   };
 

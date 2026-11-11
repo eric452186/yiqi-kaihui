@@ -154,6 +154,12 @@ GATE_TAIL_MS = 2000
 GATE_REPLY_IDLE_SEC = 1.5
 GATE_REPLY_WAIT_SEC = 4.0
 GATE_MAX_TAIL_SEC = 20.0
+# While the last translated text left its sentence unfinished, "quiet" has to last
+# longer: Gemini also pauses in the middle of a sentence while the speaker keeps
+# talking (the 12-minute test of 2026-11-11 with six translations: 4 times, each
+# 1.75-2.0 s), and such a pause right after the speech must not be taken for the
+# end of the translation - the input would stop and the rest would be held back.
+GATE_REPLY_OPEN_IDLE_SEC = 4.0
 
 # Live Translate streams its output in real time and never stops: while nobody
 # speaks (also after audioStreamEnd) it keeps sending 250 ms chunks of digital
@@ -207,6 +213,10 @@ GOAWAY_SAFETY_SEC = 2.0
 DRAIN_IDLE_SEC = 1.5
 DRAIN_AFTER_SPEECH_SEC = 4.5
 DRAIN_MAX_SEC = 8.0
+# The same for a connection that is being replaced: while its last text left the
+# sentence unfinished it is only "done" after this much quiet (see
+# GATE_REPLY_OPEN_IDLE_SEC), within DRAIN_MAX_SEC.
+DRAIN_OPEN_IDLE_SEC = 4.0
 
 # Gemini can refuse the extra connection a goAway switch needs (the 2026-11-11 long
 # test: 4 of 14 switches, when several translations got goAway together and the

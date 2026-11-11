@@ -300,11 +300,13 @@ def harness(monkeypatch):
     monkeypatch.setattr(session_module, "iter_pcm_for_gemini", iter_pcm)
     # Fast timings for tests.
     monkeypatch.setattr(session_module, "DRAIN_IDLE_SEC", 0.1)
+    monkeypatch.setattr(session_module, "DRAIN_OPEN_IDLE_SEC", 0.1)
     monkeypatch.setattr(session_module, "DRAIN_AFTER_SPEECH_SEC", 0.1)
     monkeypatch.setattr(session_module, "GEMINI_RECONNECT_BACKOFF_SEC", [0.01])
     # The gate closes right after the tail, without waiting for Gemini to finish
     # speaking (the tests of that wait set their own timings).
     monkeypatch.setattr(session_module, "GATE_REPLY_IDLE_SEC", 0.0)
+    monkeypatch.setattr(session_module, "GATE_REPLY_OPEN_IDLE_SEC", 0.0)
     monkeypatch.setattr(session_module, "GATE_REPLY_WAIT_SEC", 0.0)
 
     participant = _FakeLocalParticipant()
@@ -846,6 +848,32 @@ async def test_a_pause_inside_a_translated_sentence_is_logged(harness, monkeypat
     await h.session.aclose()
 
 
+async def test_the_pause_log_says_when_the_speaker_had_already_finished(
+    harness, monkeypatch, caplog
+):
+    """The last words of a translation that come late, after the speaker stopped
+    (the input is still flowing: the gate waits for Gemini), are told apart from a
+    translation that stood still while the speaker kept talking."""
+    monkeypatch.setattr(session_module, "MID_SENTENCE_PAUSE_SEC", 0.2)
+    monkeypatch.setattr(session_module, "GATE_REPLY_WAIT_SEC", 5.0)
+    monkeypatch.setattr(session_module, "GATE_REPLY_OPEN_IDLE_SEC", 5.0)
+    h = harness
+    link = await _started(h)
+    with caplog.at_level("WARNING", logger="translator.session"):
+        h.mic.feed(LOUD)
+        await wait_until(lambda: len(link.sent) == 1)
+        link.push(_output("来月どの都市で"))
+        await wait_until(lambda: h.session.stats.captions_sent == 1)
+        h.mic.feed(*[QUIET] * 15)  # the speaker stopped 1.5 s ago
+        await asyncio.sleep(0.3)
+        link.push(_output("発表会を開くかを決めます。"))
+        await wait_until(lambda: h.session.stats.mid_sentence_pauses == 1)
+    assert "the speaker had stopped talking 1.5s before" in caplog.text
+    assert h.session.stats.held_back_endings == 0
+    assert not link.ended_stream
+    await h.session.aclose()
+
+
 async def test_tokens_reported_by_gemini_are_added_up(harness):
     """usageMetadata is what the paid tier bills; the long test reports it."""
     h = harness
@@ -1300,7 +1328,7 @@ async def test_the_pause_log_tells_a_speakers_own_pause_from_a_stalled_translati
     monkeypatch.setattr(session_module, "SPEAKER_PAUSE_LOOKBACK_SEC", 0.1)
     h = harness
     link = await _started(h)
-    with caplog.at_level("WARNING", logger="translator.session"):
+    with caplog.at_level("INFO", logger="translator.session"):
         # 1. After a quiet spell the speaker talks without a break; the translation
         #    stops for a moment.
         h.mic.feed(*[QUIET] * 12, LOUD, LOUD)
@@ -1325,4 +1353,266 @@ async def test_the_pause_log_tells_a_speakers_own_pause_from_a_stalled_translati
     assert len(pauses) == 2
     assert "the speaker kept talking" in pauses[0]
     assert "the speaker had paused 1.5s" in pauses[1]
+    levels = [
+        r.levelname for r in caplog.records if "translation paused" in r.getMessage()
+    ]
+    assert levels == [
+        "WARNING",
+        "INFO",
+    ]  # a speaker's own pause is nothing to warn about
+    assert h.session.stats.held_back_endings == 0
+    await h.session.aclose()
+
+
+async def _switch_after(h, last_text: str) -> None:
+    """A goAway switch at a pause; the old connection's last translated text is
+    `last_text`."""
+    link1 = h.factory.links[0]
+    h.mic.feed(LOUD)
+    await wait_until(lambda: len(link1.sent) == 1)
+    link1.push({"goAway": {"timeLeft": "30s"}})
+    await wait_until(lambda: len(h.factory.links) == 2)
+    h.mic.feed(*[QUIET] * 6)
+    await wait_until(lambda: len(h.factory.links[1].sent) == 1)  # switched
+    link1.push(_output(last_text))
+    await wait_until(lambda: link1.closed, timeout=3)
+
+
+async def test_a_switch_that_let_the_old_connection_finish_its_sentence(harness):
+    """The old connection drains with silence until it has translated what it
+    heard: its last text ends the sentence."""
+    h = harness
+    await _started(h)
+    await _switch_after(h, "発表会を開きます。")
+    assert h.session.stats.planned_switches == 1
+    assert h.session.stats.switches_mid_sentence == 0
+    await h.session.aclose()
+
+
+async def test_a_switch_that_cut_the_old_connection_mid_sentence_is_counted(
+    harness, monkeypatch
+):
+    """If the old connection is closed while it is still in the middle of a
+    sentence (what the old audioStreamEnd-at-the-switch did, measured 2026-11-11;
+    now only when the drain runs out of time), the long test report shows it."""
+    monkeypatch.setattr(session_module, "DRAIN_OPEN_IDLE_SEC", 5.0)
+    monkeypatch.setattr(session_module, "DRAIN_MAX_SEC", 0.4)
+    h = harness
+    await _started(h)
+    await _switch_after(h, "来月どの都市で")
+    assert h.session.stats.switches_mid_sentence == 1
+    assert h.session.stats.summary()["switches_mid_sentence"] == 1
+    assert h.session.stats.open_endings == 0
+    await h.session.aclose()
+
+
+async def test_a_switch_from_a_connection_that_went_quiet_without_a_full_stop(harness):
+    """The old connection went quiet and stayed quiet, its last text just has no
+    sentence end (3-minute test, 2026-11-11: a Chinese->English translation ended
+    every turn like that). It was not cut off: an open ending."""
+    h = harness
+    await _started(h)
+    await _switch_after(h, " in next month")
+    assert h.session.stats.planned_switches == 1
+    assert h.session.stats.switches_mid_sentence == 0
+    assert h.session.stats.open_endings == 1
+    assert h.session.stats.summary()["open_endings"] == 1
+    await h.session.aclose()
+
+
+# --- Gemini pauses in the middle of a sentence too (the 12-minute test) -------------
+
+
+async def test_the_gate_waits_longer_while_the_translated_sentence_is_unfinished(
+    harness, monkeypatch
+):
+    """Gemini paused 1.75-2.0 s in the middle of a sentence four times in a
+    12-minute test. Such a pause right after the speech must not close the gate
+    (the rest of the sentence would be held back): while the last text left the
+    sentence unfinished, the translation is only done after a longer quiet."""
+    monkeypatch.setattr(session_module, "GATE_REPLY_IDLE_SEC", 0.1)
+    monkeypatch.setattr(session_module, "GATE_REPLY_OPEN_IDLE_SEC", 0.7)
+    monkeypatch.setattr(session_module, "GATE_REPLY_WAIT_SEC", 5.0)
+    h = harness
+    link = await _started(h)
+    h.mic.feed(LOUD, *[QUIET] * 20)
+    await wait_until(lambda: len(link.sent) == 21)
+    unfinished = _output("来月どの都市で")
+    unfinished["serverContent"].update(_audio(VOICE_1)["serverContent"])
+    link.push(unfinished)
+    await wait_until(lambda: h.played == [VOICE_1])
+    await _feed_quiet_for(h, 0.4)  # quiet for longer than GATE_REPLY_IDLE_SEC
+    assert not link.ended_stream  # ... but the sentence is not finished
+    finished = _output("発表会を開くかを決めます。")
+    finished["serverContent"].update(_audio(VOICE_2)["serverContent"])
+    link.push(finished)
+    await wait_until(lambda: h.played == [VOICE_1, VOICE_2])
+    await _feed_quiet_for(h, 0.3)
+    await wait_until(lambda: link.ended_stream)  # the short quiet is enough now
+    assert h.session.stats.held_back_endings == 0
+    await h.session.aclose()
+
+
+async def test_an_unfinished_sentence_still_lets_the_gate_close_after_the_longer_quiet(
+    harness, monkeypatch
+):
+    monkeypatch.setattr(session_module, "GATE_REPLY_IDLE_SEC", 0.1)
+    monkeypatch.setattr(session_module, "GATE_REPLY_OPEN_IDLE_SEC", 0.4)
+    monkeypatch.setattr(session_module, "GATE_REPLY_WAIT_SEC", 5.0)
+    h = harness
+    link = await _started(h)
+    h.mic.feed(LOUD, *[QUIET] * 20)
+    await wait_until(lambda: len(link.sent) == 21)
+    unfinished = _output("ええと")  # the speaker trailed off: no end of sentence
+    unfinished["serverContent"].update(_audio(VOICE_1)["serverContent"])
+    link.push(unfinished)
+    await wait_until(lambda: h.played == [VOICE_1])
+    await _feed_quiet_for(h, 0.7)
+    await wait_until(lambda: link.ended_stream)
+    await h.session.aclose()
+
+
+async def test_a_replaced_connection_with_an_unfinished_sentence_gets_more_time(
+    harness, monkeypatch
+):
+    """goAway switch: the old connection paused in the middle of a sentence. It is
+    not closed after the short quiet; the rest of the sentence still plays."""
+    monkeypatch.setattr(session_module, "DRAIN_IDLE_SEC", 0.1)
+    monkeypatch.setattr(session_module, "DRAIN_OPEN_IDLE_SEC", 1.0)
+    monkeypatch.setattr(session_module, "DRAIN_MAX_SEC", 5.0)
+    h = harness
+    link1 = await _started(h)
+    h.mic.feed(LOUD)
+    await wait_until(lambda: len(link1.sent) == 1)
+    link1.push({"goAway": {"timeLeft": "30s"}})
+    await wait_until(lambda: len(h.factory.links) == 2)
+    h.mic.feed(*[QUIET] * 6)
+    await wait_until(lambda: len(h.factory.links[1].sent) == 1)  # switched
+    unfinished = _output("来月どの都市で")
+    unfinished["serverContent"].update(_audio(VOICE_1)["serverContent"])
+    link1.push(unfinished)
+    await asyncio.sleep(0.5)  # Gemini pauses in the middle of the sentence
+    assert not link1.closed
+    finished = _output("発表会を開くかを決めます。")
+    finished["serverContent"].update(_audio(VOICE_2)["serverContent"])
+    link1.push(finished)
+    await wait_until(lambda: link1.closed, timeout=3)
+    assert h.played == [VOICE_1, VOICE_2]
+    assert h.session.stats.switches_mid_sentence == 0
+    await h.session.aclose()
+
+
+# --- Held back, or just no full stop? (the 3-minute test, 2026-11-11) ----------------
+
+
+async def test_an_ending_gemini_was_still_saying_when_the_input_stopped_is_held_back(
+    harness, monkeypatch, caplog
+):
+    """What the user heard on 2026-11-11: the input stopped while Gemini was still
+    translating - text of an unfinished sentence still arrived after audioStreamEnd
+    - and the rest came only when the speaker made a sound again. The gate now
+    prevents it; if it ever happens the log says so."""
+    monkeypatch.setattr(session_module, "MID_SENTENCE_PAUSE_SEC", 0.2)
+    h = harness
+    link = await _started(h)
+    h.mic.feed(LOUD, *[QUIET] * 20)  # the gate closes (this fixture does not wait)
+    await wait_until(lambda: link.ended_stream)
+    link.push(_output("来月どの都市で"))  # ... but Gemini was not done: unfinished
+    await wait_until(lambda: h.session.stats.captions_sent == 1)
+    await asyncio.sleep(0.3)
+    with caplog.at_level("WARNING", logger="translator.session"):
+        h.mic.feed(LOUD)  # the speaker makes a sound again
+        await wait_until(lambda: len(link.sent) == 22)
+        link.push(_output("発表会を開くかを決めます。"))
+        await wait_until(lambda: h.session.stats.mid_sentence_pauses == 1)
+    assert h.session.stats.held_back_endings == 1
+    assert h.session.stats.summary()["held_back_endings"] == 1
+    assert "the input to Gemini had stopped" in caplog.text
+    assert "while Gemini was still translating" in caplog.text
+    await h.session.aclose()
+
+
+async def test_a_translation_without_a_full_stop_is_not_a_pause(
+    harness, monkeypatch, caplog
+):
+    """The 3-minute test: a Chinese->English translation ended every turn without
+    a full stop. Gemini went quiet, the input stopped, and 40 s later the
+    speaker's next turn began: its first words are a new sentence, not the end of
+    a sentence that was held back (the listener heard them after the usual delay)."""
+    monkeypatch.setattr(session_module, "MID_SENTENCE_PAUSE_SEC", 0.2)
+    h = harness
+    link = await _started(h)
+    with caplog.at_level("INFO", logger="translator.session"):
+        h.mic.feed(LOUD)
+        await wait_until(lambda: len(link.sent) == 1)
+        link.push(_output(" hold the launch events in next month"))  # no full stop
+        await wait_until(lambda: h.session.stats.captions_sent == 1)
+        h.mic.feed(*[QUIET] * 20)  # Gemini is quiet: the gate closes
+        await wait_until(lambda: link.ended_stream)
+        await asyncio.sleep(0.3)
+        h.mic.feed(LOUD)  # the next turn
+        await wait_until(lambda: len(link.sent) == 22)
+        link.push(_output(" Everyone,"))
+        await wait_until(lambda: h.session.stats.captions_sent == 2)
+    assert h.session.stats.mid_sentence_pauses == 0
+    assert h.session.stats.held_back_endings == 0
+    assert h.session.stats.open_endings == 1
+    assert "went quiet without ending its sentence" in caplog.text
+    assert "translation paused" not in caplog.text
+    await h.session.aclose()
+
+
+async def test_the_rest_of_a_sentence_that_comes_without_new_speech_is_held_back(
+    harness, monkeypatch, caplog
+):
+    """Gemini went quiet in the middle of a sentence for so long that the input
+    was stopped, and then went on although the speaker said nothing new: the
+    listener heard the sentence stop and go on, so it counts."""
+    monkeypatch.setattr(session_module, "MID_SENTENCE_PAUSE_SEC", 0.2)
+    h = harness
+    link = await _started(h)
+    h.mic.feed(LOUD)
+    await wait_until(lambda: len(link.sent) == 1)
+    link.push(_output("来月どの都市で"))
+    await wait_until(lambda: h.session.stats.captions_sent == 1)
+    h.mic.feed(*[QUIET] * 20)
+    await wait_until(lambda: link.ended_stream)
+    await asyncio.sleep(0.3)
+    with caplog.at_level("WARNING", logger="translator.session"):
+        link.push(_output("発表会を開くかを決めます。"))
+        await wait_until(lambda: h.session.stats.mid_sentence_pauses == 1)
+    assert h.session.stats.held_back_endings == 1
+    assert "no new speech had been sent" in caplog.text
+    await h.session.aclose()
+
+
+async def test_a_forced_stop_while_gemini_is_still_translating_is_held_back(
+    harness, monkeypatch, caplog
+):
+    """GATE_MAX_TAIL_SEC after the speech the input stops even if Gemini is still
+    speaking. What it had not said yet comes with the next audio: held back."""
+    monkeypatch.setattr(session_module, "MID_SENTENCE_PAUSE_SEC", 0.2)
+    monkeypatch.setattr(session_module, "GATE_REPLY_IDLE_SEC", 5.0)
+    monkeypatch.setattr(session_module, "GATE_REPLY_OPEN_IDLE_SEC", 5.0)
+    monkeypatch.setattr(session_module, "GATE_REPLY_WAIT_SEC", 5.0)
+    monkeypatch.setattr(session_module, "GATE_MAX_TAIL_SEC", 0.4)
+    h = harness
+    link = await _started(h)
+    with caplog.at_level("WARNING", logger="translator.session"):
+        h.mic.feed(LOUD, *[QUIET] * 20)
+        await wait_until(lambda: len(link.sent) == 21)
+        unfinished = _output("来月どの都市で")
+        unfinished["serverContent"].update(_audio(VOICE_1)["serverContent"])
+        link.push(unfinished)
+        await wait_until(lambda: h.session.stats.captions_sent == 1)
+        await _feed_quiet_for(h, 0.6)
+        await wait_until(lambda: link.ended_stream)
+        assert "Gemini was still translating" in caplog.text
+        sent = len(link.sent)
+        h.mic.feed(LOUD)  # the next audio
+        await wait_until(lambda: len(link.sent) > sent)
+        link.push(_output("発表会を開くかを決めます。"))
+        await wait_until(lambda: h.session.stats.mid_sentence_pauses == 1)
+    assert h.session.stats.held_back_endings == 1
+    assert h.session.stats.open_endings == 0  # a forced stop is not an open ending
     await h.session.aclose()

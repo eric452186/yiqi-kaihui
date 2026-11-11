@@ -110,6 +110,8 @@ class SessionStats:
     go_aways: int = 0
     planned_switches: int = 0
     reconnect_switches: int = 0
+    # goAway switches where the old connection stopped in the middle of a sentence.
+    switches_mid_sentence: int = 0
     gate_opens: int = 0
     keepalives: int = 0
     audio_chunks_in: int = 0
@@ -126,6 +128,12 @@ class SessionStats:
     # Diagnostics for "the translation stops halfway" (session.py):
     # translated text that stopped for a while in the middle of a sentence,
     mid_sentence_pauses: int = 0
+    # of those: the input to Gemini had stopped before Gemini finished the
+    # sentence, and its end came later (what the gate is built to prevent),
+    held_back_endings: int = 0
+    # Not pauses: the translation went quiet with its last sentence unfinished
+    # (mostly just no full stop at the end), so the input stopped there,
+    open_endings: int = 0
     # the most the output pump was behind Gemini (seconds),
     max_output_lag: float = 0.0
     # and single sends that took long (audio to Gemini, captions to LiveKit).
@@ -145,6 +153,7 @@ class SessionStats:
             "go_aways": self.go_aways,
             "switches": self.planned_switches,
             "reconnect_switches": self.reconnect_switches,
+            "switches_mid_sentence": self.switches_mid_sentence,
             "gate_opens": self.gate_opens,
             "keepalives": self.keepalives,
             "sent_ratio": round(self.audio_chunks_sent / self.audio_chunks_in, 3)
@@ -159,6 +168,8 @@ class SessionStats:
             "silence_skipped": self.silent_chunks_skipped,
             "stream_ends": self.stream_ends,
             "mid_sentence_pauses": self.mid_sentence_pauses,
+            "held_back_endings": self.held_back_endings,
+            "open_endings": self.open_endings,
             "max_output_lag": round(self.max_output_lag, 2),
             "slow_audio_sends": self.slow_audio_sends,
             "slow_caption_sends": self.slow_caption_sends,

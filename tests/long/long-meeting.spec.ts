@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { expect, test, type Browser, type PlaywrightWorkerArgs } from "@playwright/test";
+import { expect, test, type Browser, type Page, type PlaywrightWorkerArgs } from "@playwright/test";
 import {
   MEETING_PATH,
   agentProcessIds,
@@ -201,6 +201,26 @@ type PageSummary = {
   captionIds: string[];
 };
 
+/**
+ * 這個分頁的 JS 記憶體（MB），先強制回收（GC）三次再量：每分鐘抽樣的數字會包含還沒回收的
+ * 垃圾，要看有沒有東西一直留著，得看回收後的。
+ */
+async function heapAfterGcMB(page: Page): Promise<number> {
+  const session = await page.context().newCDPSession(page);
+  try {
+    await session.send("Performance.enable");
+    for (let i = 0; i < 3; i++) {
+      await session.send("HeapProfiler.collectGarbage");
+      await page.waitForTimeout(200);
+    }
+    const { metrics } = await session.send("Performance.getMetrics");
+    const used = metrics.find((metric) => metric.name === "JSHeapUsedSize")?.value ?? 0;
+    return Math.round((used / 2 ** 20) * 10) / 10;
+  } finally {
+    await session.detach();
+  }
+}
+
 function agentRssMB(): number {
   const ids = agentProcessIds();
   if (ids.length === 0) return 0;
@@ -272,6 +292,8 @@ test(`長時間測試：${MINUTES} 分鐘、3 種語言、6 組翻譯`, async ({
     })
     .toBeGreaterThanOrEqual(6);
   for (const person of people) await person.page.evaluate(installRecorder);
+  const heapAtStart: number[] = [];
+  for (const person of people) heapAtStart.push(await heapAfterGcMB(person.page));
 
   const rss: { minute: number; mb: number }[] = [{ minute: 0, mb: agentRssMB() }];
   const t0 = Date.now();
@@ -290,6 +312,8 @@ test(`長時間測試：${MINUTES} 分鐘、3 種語言、6 組翻譯`, async ({
   for (const person of people) {
     summaries.push({ person, summary: await person.page.evaluate(() => (window as unknown as { __long: PageSummary }).__long) });
   }
+  const heapAtEnd: number[] = [];
+  for (const person of people) heapAtEnd.push(await heapAfterGcMB(person.page));
 
   // ── Agent 的統計（JSON lines，只取這場會議）──
   const events = existsSync(METRICS_FILE)
@@ -381,6 +405,43 @@ test(`長時間測試：${MINUTES} 分鐘、3 種語言、6 組翻譯`, async ({
   // 每一次 Gemini 出錯：Gemini 自己的原因（已遮掉金鑰）與那組翻譯多久恢復（重新發布譯音）。
   const pairName = (event: Record<string, unknown>) =>
     `${identities.get(String(event.speaker)) ?? event.speaker} → ${event.target}`;
+
+  // 譯音的連續性（2026-11-11 親自驗收後加的量測）：譯音有沒有在一句話中間停住、換線時舊連線
+  // 有沒有把句子講完、翻譯 Agent 自己有沒有停住。
+  const pauses = events.filter((event) => event.event === "mid_sentence_pause");
+  const pausesOf = (kind: string) => pauses.filter((event) => event.kind === kind);
+  const heldBack = pausesOf("held_back");
+  const stallPauses = pausesOf("stall");
+  const midSentenceSwitches = switches.filter((event) => event.mid_sentence === true);
+  const outputLags = count("output_lag");
+  const forcedStops = count("forced_stream_end");
+  const finalSessions =
+    (statuses[statuses.length - 1] as { sessions?: Record<string, unknown>[] } | undefined)?.sessions ?? [];
+  const openEndings = finalSessions.reduce((sum, row) => sum + Number(row.open_endings ?? 0), 0);
+  const loopStalls = events.filter((event) => event.event === "loop_stall");
+  lines.push("## 譯音的連續性", "");
+  const longest = (list: Record<string, unknown>[]) =>
+    list.length > 0 ? `，最久 ${Math.max(...list.map((event) => Number(event.sec))).toFixed(1)} 秒` : "";
+  lines.push(
+    `- 停止送音時 Gemini 還沒把句子講完、結尾晚到（使用者 2026-11-11 聽到的卡頓）：${heldBack.length} 次${longest(heldBack)}` +
+      `；講完 20 秒 Gemini 還在翻、強制停止送音：${forcedStops} 次`,
+  );
+  lines.push(
+    `- 送音沒停、譯音卻在一句話中間停 1.5 秒以上（Gemini 自己的停頓，例如等日文句尾的動詞）：${stallPauses.length} 次${longest(stallPauses)}；` +
+      `講者自己在句子中間停頓：${pausesOf("speaker_pause").length} 次`,
+  );
+  lines.push(
+    `- 譯文最後一句沒有句尾標點（Gemini 安靜 4 秒後才停止送音，不算卡頓；下一次發言從新的一句開始）：${openEndings} 次`,
+  );
+  lines.push(
+    `- 換線 ${switches.length} 次，舊連線停在句子中間的有 ${midSentenceSwitches.length} 次` +
+      (midSentenceSwitches.length > 0 ? `（${midSentenceSwitches.map(pairName).join("、")}）` : "（每次都把句子講完才關）"),
+  );
+  lines.push(
+    `- 譯音送進會議比 Gemini 送出晚 1.5 秒以上的警告：${outputLags} 次；翻譯 Agent 自己停住 1 秒以上：${loopStalls.length} 次` +
+      (loopStalls.length > 0 ? `（最久 ${Math.max(...loopStalls.map((event) => Number(event.sec))).toFixed(1)} 秒）` : ""),
+    "",
+  );
   const incidents = events
     .filter((event) => event.event === "fatal" || event.event === "drop")
     .map((event) => {
@@ -422,13 +483,15 @@ test(`長時間測試：${MINUTES} 分鐘、3 種語言、6 組翻譯`, async ({
     lines.push(
       "收到的講者音訊中實際送給 Gemini 的比例（其餘是安靜，不送、不算用量）；Gemini 在安靜時仍持續送回靜音，超過 1 秒的靜音不播放（略過的秒數）。",
       "",
-      "| 翻譯組（講者 → 語言） | 送出比例 | 開始送的次數 | 略過的靜音（秒） | 譯音片段 |",
-      "|---|---|---|---|---|",
+      "| 翻譯組（講者 → 語言） | 送出比例 | 開始送的次數 | 送出「這段結束」的次數 | 略過的靜音（秒） | 譯音片段 | 句中停頓 | 譯音最多落後（秒） |",
+      "|---|---|---|---|---|---|---|---|",
     );
     for (const row of [...sessionRows].sort((a, b) => pairName(a).localeCompare(pairName(b)))) {
       const ratio = typeof row.sent_ratio === "number" ? `${Math.round(row.sent_ratio * 100)}%` : "—";
       const skipped = typeof row.silence_skipped === "number" ? (row.silence_skipped * 0.25).toFixed(0) : "—";
-      lines.push(`| ${pairName(row)} | ${ratio} | ${row.gate_opens ?? "—"} | ${skipped} | ${row.audio_out ?? "—"} |`);
+      lines.push(
+        `| ${pairName(row)} | ${ratio} | ${row.gate_opens ?? "—"} | ${row.stream_ends ?? "—"} | ${skipped} | ${row.audio_out ?? "—"} | ${row.mid_sentence_pauses ?? "—"} | ${row.max_output_lag ?? "—"} |`,
+      );
     }
     lines.push("");
     // 付費層的費用：Gemini 每則 usageMetadata 回報的 token（官方價格 2026-11：輸入每百萬 3.50 美元、輸出 21.00 美元）。
@@ -454,12 +517,44 @@ test(`長時間測試：${MINUTES} 分鐘、3 種語言、6 組翻譯`, async ({
   if (jobRss.length > 0) {
     lines.push("", `這場會議的 Agent 工作行程（每 60 秒自己回報）：最小 ${Math.min(...jobRss)} MB、最大 ${Math.max(...jobRss)} MB、最後 ${jobRss[jobRss.length - 1]} MB。`);
   }
-  lines.push("", `瀏覽器 JS heap（開始 → 結束）：${summaries.map(({ person, summary }) => `${person.name} ${summary.heapMB[0] ?? "—"} → ${summary.heapMB[summary.heapMB.length - 1] ?? "—"} MB`).join("、")}`);
+  lines.push("", `瀏覽器 JS heap（每分鐘抽樣，開始 → 結束，含還沒回收的垃圾）：${summaries.map(({ person, summary }) => `${person.name} ${summary.heapMB[0] ?? "—"} → ${summary.heapMB[summary.heapMB.length - 1] ?? "—"} MB`).join("、")}`);
+  lines.push(
+    "",
+    `瀏覽器 JS heap（強制回收後，開始 → 結束）：${people.map((person, index) => `${person.name} ${heapAtStart[index]} → ${heapAtEnd[index]} MB`).join("、")}`,
+  );
   lines.push("");
   writeFileSync(REPORT_FILE, lines.join("\n"));
   writeFileSync(
     path.join(RESULTS_DIR, "summary.json"),
-    JSON.stringify({ code, minutes: MINUTES, criteria, rss, pairs, latencyByPair: Object.fromEntries(latencyByPair), goAways, switches: switches.length, drops, fatals, lkReconnects, sessions: sessionRows }, null, 2),
+    JSON.stringify(
+      {
+        code,
+        minutes: MINUTES,
+        criteria,
+        rss,
+        pairs,
+        latencyByPair: Object.fromEntries(latencyByPair),
+        goAways,
+        switches: switches.length,
+        midSentenceSwitches: midSentenceSwitches.length,
+        midSentencePauses: pauses.length,
+        heldBackEndings: heldBack.length,
+        openEndings,
+        forcedStops,
+        loopStalls: loopStalls.length,
+        heap: people.map((person, index) => ({
+          name: person.name,
+          samplesMB: summaries[index].summary.heapMB,
+          afterGcMB: [heapAtStart[index], heapAtEnd[index]],
+        })),
+        drops,
+        fatals,
+        lkReconnects,
+        sessions: sessionRows,
+      },
+      null,
+      2,
+    ),
   );
   console.log(lines.join("\n"));
 
