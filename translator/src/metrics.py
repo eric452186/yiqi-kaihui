@@ -122,6 +122,9 @@ class SessionStats:
     audio_chunks_out: int = 0
     silent_chunks_skipped: int = 0
     captions_sent: int = 0
+    # Tokens Gemini reported (usageMetadata): what the paid tier bills.
+    tokens_in: int = 0
+    tokens_out: int = 0
     last_error: str | None = None
     latency: LatencyTracker = field(default_factory=LatencyTracker)
 
@@ -145,6 +148,8 @@ class SessionStats:
             "audio_out": self.audio_chunks_out,
             "silence_skipped": self.silent_chunks_skipped,
             "captions": self.captions_sent,
+            "tokens_in": self.tokens_in,
+            "tokens_out": self.tokens_out,
             "latency_n": len(lat),
             "latency_p50": percentile(lat, 50),
             "latency_p95": percentile(lat, 95),

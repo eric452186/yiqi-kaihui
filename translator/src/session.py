@@ -216,7 +216,9 @@ class GeminiSession:
         self._speech = SpeechDetector()
         self._last_audible_out_at = 0.0
         self._silence_ms = 0.0  # translated silence played in a row
-        self._last_sent_at = 0.0
+        # Last time speech was sent (a loud chunk, or kept audio with speech in it).
+        self._last_speech_sent_at = 0.0
+        self._pending_speech = False  # the kept audio has speech in it
 
         self._handle: str | None = None
         self._link_count = 0
@@ -419,15 +421,17 @@ class GeminiSession:
                 run = next_run
                 continue
             now = time.monotonic()
-            # A connection that has not been sent audio yet hears nothing from Gemini
-            # (measured), however long the speaker stays quiet: only count silence
-            # from Gemini since sending (re)started (the 2026-11-11 long test
-            # reconnected every connection the moment its speaker started talking).
+            # Gemini says nothing until it hears speech (measured: not a word for a
+            # connection that got only silence), so only count its silence since
+            # speech was sent, and only while the speaker is still talking (the
+            # 2026-11-11 long tests reconnected connections the moment their speaker
+            # started talking, and right after goAway switches, when the new
+            # connection got only the quiet end of the last sentence).
             silent_since = max(run.link.last_message_at, run.sending_since)
             if (
                 run.sending_since
                 and now - silent_since > GEMINI_IDLE_TIMEOUT_SEC
-                and now - self._last_sent_at < GEMINI_IDLE_TIMEOUT_SEC
+                and now - self._last_speech_sent_at < GEMINI_IDLE_TIMEOUT_SEC / 2
             ):
                 logger.warning(
                     "%s: no message from Gemini for %.0fs; reconnecting",
@@ -813,30 +817,36 @@ class GeminiSession:
                     to_send = []
 
                 run = self._input_run
+                loud = bool(to_send) and quiet_run == 0
                 if run is None or run.ended.is_set():
                     # No connection right now: keep what would have been sent (at
                     # most RECONNECT_BUFFER_SEC) for the next one.
                     self._pending.extend(to_send)
+                    self._pending_speech = self._pending_speech or loud
                     if end_stream:
                         self._end_after_flush = True
                     continue
                 if not to_send and not self._pending:
                     continue
                 try:
-                    speech = bool(self._pending) or (bool(to_send) and quiet_run == 0)
+                    # Speech (not just the quiet pre-roll or tail): Gemini answers
+                    # it, while it never answers silence.
+                    speech = self._pending_speech or loud
                     while self._pending:
                         await run.link.send_audio(self._pending[0])
                         self._pending.popleft()
+                    self._pending_speech = False
                     for chunk in to_send:
                         await run.link.send_audio(chunk)
-                    if (
-                        not run.sending_since
-                        or now - self._last_sent_at > GEMINI_IDLE_TIMEOUT_SEC
-                    ):
-                        run.sending_since = now
-                    run.last_input_at = now
                     if speech:
+                        if (
+                            not run.sending_since
+                            or now - self._last_speech_sent_at > GEMINI_IDLE_TIMEOUT_SEC
+                        ):
+                            run.sending_since = now
+                        self._last_speech_sent_at = now
                         run.last_loud_input_at = now
+                    run.last_input_at = now
                     if end_stream or (self._end_after_flush and not gate_open):
                         await run.link.end_audio_stream()
                     self._end_after_flush = False
@@ -844,12 +854,12 @@ class GeminiSession:
                     # The connection broke: keep the audio for the next one; the
                     # supervisor notices that the connection ended.
                     self._pending.extend(to_send)
+                    self._pending_speech = self._pending_speech or loud
                     if end_stream:
                         self._end_after_flush = True
                     if self._input_run is run:
                         self._input_run = None
                     continue
-                self._last_sent_at = now
                 self.stats.audio_chunks_sent += len(to_send)
                 sent += len(to_send)
                 if sent and (sent in (1, 10) or sent % 600 < len(to_send)):
@@ -909,6 +919,8 @@ class GeminiSession:
                     self._metrics.write("latency", **self._ids(), sec=round(latency, 2))
 
     async def _handle_event(self, event: ServerEvent) -> None:
+        self.stats.tokens_in += event.tokens_in
+        self.stats.tokens_out += event.tokens_out
         for pcm in event.audio:
             await self._play(pcm)
 

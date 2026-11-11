@@ -710,6 +710,32 @@ async def test_an_inactivity_close_reconnects_without_unpublishing(harness):
     await h.session.aclose()
 
 
+async def test_a_new_connection_that_got_only_the_quiet_tail_is_not_taken_for_dead(
+    harness, monkeypatch
+):
+    """goAway switch at a pause: the new connection gets only the quiet end of
+    the last sentence (and the end marker). Gemini does not answer silence, so
+    that must not count as a dead connection (the paid-tier long test reconnected
+    3 such connections 8 s after their switch)."""
+    monkeypatch.setattr(session_module, "GEMINI_IDLE_TIMEOUT_SEC", 1.5)
+    h = harness
+    link1 = await _started(h)
+    link1.push({"goAway": {"timeLeft": "30s"}})
+    await wait_until(lambda: len(h.factory.links) == 2)
+    link2 = h.factory.links[1]
+    h.mic.feed(LOUD)  # the last words, to the old connection
+    await wait_until(lambda: len(link1.sent) == 1)
+    for _ in range(20):  # the pause and the rest of the tail, in real time
+        h.mic.feed(QUIET)
+        await asyncio.sleep(0.1)
+    await wait_until(lambda: link2.ended_stream)  # the tail ended on the new one
+    assert link2.sent and set(link2.sent) == {QUIET}
+    await asyncio.sleep(2.5)  # Gemini says nothing on the new connection
+    assert len(h.factory.links) == 2 and not link2.closed
+    assert h.session.stats.unexpected_drops == 0
+    await h.session.aclose()
+
+
 async def test_speaking_again_after_a_long_quiet_spell_is_not_taken_for_dead(
     harness, monkeypatch
 ):
@@ -775,6 +801,20 @@ async def test_latency_is_measured_from_speech_onset_to_translated_audio(harness
     samples = list(h.session.stats.latency.samples)
     assert len(samples) == 1
     assert 0.15 < samples[0] < 1.0
+    await h.session.aclose()
+
+
+async def test_tokens_reported_by_gemini_are_added_up(harness):
+    """usageMetadata is what the paid tier bills; the long test reports it."""
+    h = harness
+    link = await _started(h)
+    usage = {"usageMetadata": {"promptTokenCount": 25, "responseTokenCount": 25}}
+    link.push(usage)
+    link.push(usage)
+    link.push({**usage, **_audio(VOICE_1)})
+    await wait_until(lambda: h.session.stats.tokens_in == 75)
+    summary = h.session.stats.summary()
+    assert (summary["tokens_in"], summary["tokens_out"]) == (75, 75)
     await h.session.aclose()
 
 

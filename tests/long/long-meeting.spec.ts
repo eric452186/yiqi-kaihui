@@ -431,6 +431,22 @@ test(`長時間測試：${MINUTES} 分鐘、3 種語言、6 組翻譯`, async ({
       lines.push(`| ${pairName(row)} | ${ratio} | ${row.gate_opens ?? "—"} | ${skipped} | ${row.audio_out ?? "—"} |`);
     }
     lines.push("");
+    // 付費層的費用：Gemini 每則 usageMetadata 回報的 token（官方價格 2026-11：輸入每百萬 3.50 美元、輸出 21.00 美元）。
+    const tokensIn = sessionRows.reduce((sum, row) => sum + Number(row.tokens_in ?? 0), 0);
+    const tokensOut = sessionRows.reduce((sum, row) => sum + Number(row.tokens_out ?? 0), 0);
+    const usd = (tokensIn * 3.5 + tokensOut * 21) / 1_000_000;
+    lines.push("## 用量與費用（Gemini 回報的 token）", "");
+    lines.push(
+      "依 Gemini 每則 `usageMetadata` 加總（付費層計費的依據；每秒聲音約 25 個 token）。價格：輸入每百萬 token 3.50 美元、輸出 21.00 美元（官方價格頁，2026-11）；台幣以 1 美元約 32 元估算。",
+      "",
+      "| 翻譯組（講者 → 語言） | 輸入 token | 輸出 token | 約多少美元 |",
+      "|---|---|---|---|",
+    );
+    for (const row of [...sessionRows].sort((a, b) => pairName(a).localeCompare(pairName(b)))) {
+      const rowUsd = (Number(row.tokens_in ?? 0) * 3.5 + Number(row.tokens_out ?? 0) * 21) / 1_000_000;
+      lines.push(`| ${pairName(row)} | ${row.tokens_in ?? "—"} | ${row.tokens_out ?? "—"} | ${rowUsd.toFixed(3)} |`);
+    }
+    lines.push(`| **合計** | ${tokensIn} | ${tokensOut} | **${usd.toFixed(2)}（約 NT$${Math.round(usd * 32)}）** |`, "");
   }
   lines.push("## 記憶體", "");
   lines.push("Agent（這台電腦上翻譯 Agent 所有行程的 RSS 合計，每 30 秒）：", "", "| 分鐘 | MB |", "|---|---|");

@@ -167,6 +167,24 @@ def test_parse_server_message():
     assert not_resumable.resumption_handle is None
 
 
+def test_parse_usage_metadata():
+    """Measured shape: tokens for that stretch of audio, not running totals."""
+    usage = parse_server_message(
+        {
+            "usageMetadata": {
+                "promptTokenCount": 25,
+                "responseTokenCount": 25,
+                "totalTokenCount": 50,
+                "promptTokensDetails": [{"modality": "AUDIO", "tokenCount": 25}],
+            }
+        }
+    )
+    assert (usage.tokens_in, usage.tokens_out) == (25, 25)
+    assert parse_server_message({"serverContent": {}}).tokens_in == 0
+    odd = parse_server_message({"usageMetadata": {"promptTokenCount": "x"}})
+    assert (odd.tokens_in, odd.tokens_out) == (0, 0)
+
+
 def test_setup_payload_resumption_and_compression():
     fresh = build_setup_payload("ja", model="m")["setup"]
     assert fresh["model"] == "models/m"

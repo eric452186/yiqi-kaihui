@@ -270,12 +270,28 @@ class ServerEvent:
     turn_complete: bool = False
     go_away_sec: float | None = None
     resumption_handle: str | None = None
+    # usageMetadata: the tokens this message accounts for (not running totals;
+    # measured: 25 + 25 per second of audio sent, none while nothing is sent).
+    tokens_in: int = 0
+    tokens_out: int = 0
+
+
+def _count(value: object) -> int:
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError):
+        return 0
 
 
 def parse_server_message(msg: dict) -> ServerEvent:
     event = ServerEvent()
     if msg.get("setupComplete") is not None:
         event.setup_complete = True
+
+    usage = msg.get("usageMetadata")
+    if isinstance(usage, dict):
+        event.tokens_in = _count(usage.get("promptTokenCount"))
+        event.tokens_out = _count(usage.get("responseTokenCount"))
 
     update = msg.get("sessionResumptionUpdate")
     if isinstance(update, dict) and update.get("resumable") and update.get("newHandle"):

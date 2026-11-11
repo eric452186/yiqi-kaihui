@@ -423,7 +423,8 @@ class TranslationRouter:
         )
         for s in sessions:
             logger.info(
-                "  %s -> %s: state=%s published=%s links=%s go_aways=%s drops=%s fatal=%s latency_p50=%s",
+                "  %s -> %s: state=%s published=%s links=%s go_aways=%s drops=%s fatal=%s "
+                "latency_p50=%s tokens=%s/%s",
                 s["speaker"],
                 s["target"],
                 s["state"],
@@ -433,6 +434,8 @@ class TranslationRouter:
                 s["drops"],
                 s["fatal"],
                 s["latency_p50"],
+                s.get("tokens_in"),
+                s.get("tokens_out"),
             )
         self._metrics.write(
             "status",

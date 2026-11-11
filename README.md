@@ -43,17 +43,19 @@
 | 想做的事 | 跟 Claude 說 |
 |---|---|
 | 在自己電腦上開來用 | 「啟動網站和翻譯 Agent」（`pnpm run dev`），然後用 Chrome 打開 http://localhost:3000 |
-| 跑網站的全部測試 | 「跑前端測試」（`pnpm test:web`：單元測試＋建置＋金鑰外洩檢查＋端對端測試，約 10 分鐘） |
+| 跑網站的全部測試 | 「跑前端測試」（`pnpm test:web`：單元測試＋建置＋金鑰外洩檢查＋端對端測試，約 7 分鐘，付費層約 NT$6） |
 | 跑翻譯 Agent 的測試 | 「跑 Agent 測試」（`pnpm test:agent`） |
-| 30 分鐘長時間測試 | 「跑長測」（`pnpm test:long`，報告寫在 [docs/long-test-report.md](docs/long-test-report.md)） |
+| 30 分鐘長時間測試 | 「跑長測」（`pnpm test:long`，付費層約 NT$71，報告寫在 [docs/long-test-report.md](docs/long-test-report.md)） |
 | 檢查金鑰有沒有外洩 | 「檢查金鑰」（`pnpm check:secrets`） |
 | 測試金鑰錯誤時會不會改播原聲 | 「測金鑰錯誤」（`pnpm test:bad-key`，會暫時改動金鑰檔並自動還原） |
 
 **金鑰**：放在根目錄的 `.env.local`（LiveKit）與 `translator/.env.local`（LiveKit＋Gemini），都不會上傳到 git。用 Code 分頁的檔案窗格打開來貼，不要貼在對話裡。改了 Gemini 金鑰，翻譯 Agent 幾秒內就會用新的，不用重新啟動。
 
 **額度與費用**（2026-11 的資料，以 Google AI Studio 與 LiveKit 後台顯示為準）：
-- Gemini Live Translate 依送過去的聲音計算：每組翻譯（一位講者翻成一種語言）在講者**說話時**約每秒 50 個 token（聽進去、翻出來各約 25）。講者安靜時翻譯 Agent 不送聲音，不算用量。免費層有額度上限：30 分鐘長測（3 人各說一種語言、同時 6 組翻譯）大約每 5 分鐘有一組出現「無法翻譯」（先聽原聲），15–46 秒後自動恢復；要完全沒有中斷需要付費層或同時翻譯的組數少一些。付費約每分鐘 0.037 美元。
+- Gemini Live Translate 依送過去的聲音計算：每組翻譯（一位講者翻成一種語言）在講者**說話時**約每秒 50 個 token（聽進去、翻出來各約 25）。講者安靜時翻譯 Agent 不送聲音，不算用量。
+  - **免費層**：有額度上限，30 分鐘長測（3 人各說一種語言、同時 6 組翻譯）大約每 5 分鐘有一組出現「無法翻譯」（先聽原聲），15–46 秒後自動恢復。
+  - **付費層**（目前已開通 Tier 1，預付）：同樣的長測完全沒有中斷，費用約 2.2 美元（約 NT$71）；每組翻譯每分鐘說話約 0.037 美元。預付餘額用完時會出現「無法翻譯」，到 Google AI Studio 加值即可。正式開會建議用付費層。
 - LiveKit Cloud 免費方案：參與者每月 5,000 分鐘、翻譯 Agent 每月 1,000 分鐘。
-- 端對端測試和長測會用到真的 LiveKit 與 Gemini 額度（長測 30 分鐘：6 組翻譯，實際送給 Gemini 的聲音約 55 分鐘）。
+- 端對端測試和長測會用到真的 LiveKit 與 Gemini（付費層會扣錢）：長測 30 分鐘約 NT$71、前端全部測試（`pnpm test:web`）一次約 NT$6。
 
 **更多說明**：規格、進度、技術細節與已知問題都在 [CLAUDE.md](CLAUDE.md)。
