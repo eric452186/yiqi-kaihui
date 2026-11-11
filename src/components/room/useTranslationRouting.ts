@@ -71,6 +71,7 @@ function createRoutingStore(room: Room, myLang: PreferredLang) {
   let snapshotKey = "";
   const listeners = new Set<() => void>();
   let waitStartedAt = new Map<string, number>();
+  let previousTranslationTracks: ReadonlySet<string> = new Set<string>();
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const update = () => {
@@ -96,13 +97,16 @@ function createRoutingStore(room: Room, myLang: PreferredLang) {
         identity: participant.identity,
         lang: participant.attributes[PARTICIPANT_LANG_ATTR],
         speaking: participant.isSpeaking,
+        micOn: participant.isMicrophoneEnabled,
       })),
       agentPresent,
       translationTracks,
+      previousTranslationTracks,
       waitStartedAt,
       now: Date.now(),
     });
     waitStartedAt = plan.waitStartedAt;
+    previousTranslationTracks = translationTracks;
 
     // 套用訂閱：只有「想不想訂閱」改變時才送出請求。
     const subscribedAudio: SubscribedAudio[] = [];

@@ -22,6 +22,7 @@ from config import (
 )
 from metrics import MetricsSink, process_status
 from session import GeminiSession
+from source_language import SpeakerLanguage
 
 logger = logging.getLogger("translator.router")
 
@@ -74,6 +75,10 @@ class TranslationRouter:
 
         # Active sessions keyed by (speaker_identity, target_lang).
         self._sessions: dict[SessionKey, GeminiSession] = {}
+
+        # Each speaker's detected language, shared by all of their sessions so every
+        # listener sees the same "翻譯自Z" (source_language.py).
+        self._speaker_langs: dict[str, SpeakerLanguage] = {}
 
         # Pending teardown timers keyed the same way.
         self._grace_tasks: dict[SessionKey, asyncio.Task] = {}
@@ -216,6 +221,11 @@ class TranslationRouter:
 
     async def _reconcile(self) -> None:
         async with self._reconcile_lock:
+            # Languages changed or people came and went: what counts as a plausible
+            # detected language may have changed too.
+            for identity, source in self._speaker_langs.items():
+                self._set_language_context(identity, source)
+
             desired = self._compute_desired_sessions()
             existing = set(self._sessions.keys())
 
@@ -247,6 +257,7 @@ class TranslationRouter:
                     speaker_track=track,
                     target_lang=target_lang,
                     metrics=self._metrics,
+                    source_language=self._speaker_language(speaker_identity),
                 )
                 self._sessions[key] = session
                 try:
@@ -311,6 +322,40 @@ class TranslationRouter:
             out.append((p.identity, lang if lang in SUPPORTED_LANGS else NATIVE_LANG))
         return out
 
+    def _meeting_langs(self) -> list[str] | None:
+        """The languages the people in the meeting chose, or None when someone chose
+        原文 (or has no or an unknown language yet): then they may speak anything."""
+        langs: list[str] = []
+        for p in self._room.remote_participants.values():
+            if _is_agent(p):
+                continue
+            lang = (p.attributes or {}).get(PARTICIPANT_LANG_ATTR)
+            if lang not in SUPPORTED_LANGS:
+                return None
+            langs.append(lang)
+        return langs
+
+    def _speaker_language(self, identity: str) -> SpeakerLanguage:
+        source = self._speaker_langs.get(identity)
+        if source is None:
+            source = self._speaker_langs[identity] = SpeakerLanguage()
+            self._set_language_context(identity, source)
+        return source
+
+    def _set_language_context(self, identity: str, source: SpeakerLanguage) -> None:
+        own: str | None = None
+        for p in self._room.remote_participants.values():
+            if p.identity == identity:
+                lang = (p.attributes or {}).get(PARTICIPANT_LANG_ATTR)
+                own = lang if lang in SUPPORTED_LANGS else None
+                break
+        if source.set_context(own, self._meeting_langs()):
+            logger.info(
+                "source language of %s is now %s (the meeting's languages changed)",
+                identity,
+                source.current or "unknown",
+            )
+
     def _has_unmuted_mic(self, p: rtc.RemoteParticipant) -> bool:
         for pub in p.track_publications.values():
             if pub.kind == rtc.TrackKind.KIND_AUDIO and not pub.muted:
@@ -334,6 +379,7 @@ class TranslationRouter:
     def _on_participant_left(self, identity: str) -> None:
         """Speaker fully left: immediate teardown of all their sessions."""
         self._speaker_tracks.pop(identity, None)
+        self._speaker_langs.pop(identity, None)
         for key in list(self._sessions.keys()):
             if key[0] == identity:
                 session = self._sessions.pop(key)

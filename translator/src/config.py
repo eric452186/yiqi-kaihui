@@ -223,6 +223,10 @@ QUOTA_RETRY_SEC = [15.0, 30.0, 60.0]
 # How often the router re-reads the Gemini key/model (ENV_FILE).
 CONFIG_POLL_SEC = 2.0
 
+# The detected source language shown to listeners is the one detected most often
+# across all of a speaker's sessions in this window (source_language.py).
+SOURCE_LANG_WINDOW_SEC = 8.0
+
 # --- Statistics ---
 
 # One "agent status" log line per room this often (sessions, memory, tasks).

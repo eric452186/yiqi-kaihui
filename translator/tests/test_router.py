@@ -312,3 +312,50 @@ def test_single_pair(speaker_lang, listener_lang, expected_session):
         assert sessions == {("speaker", listener_lang)}
     else:
         assert sessions == set()
+
+
+# --- The detected source language, shared per speaker (2026-11-11) -----------------
+
+
+def test_meeting_langs_are_the_languages_people_chose():
+    people = [
+        _fake_participant("alice", "zh-Hant"),
+        _fake_participant("bob", "en"),
+        _fake_participant("translator", None, agent=True),  # agents do not count
+    ]
+    assert sorted(_router_with(people)._meeting_langs()) == ["en", "zh-Hant"]
+    people.append(_fake_participant("carol", NATIVE_LANG))  # 原文: anything goes
+    assert _router_with(people)._meeting_langs() is None
+    people[-1] = _fake_participant("carol", None)  # no language yet: same
+    assert _router_with(people)._meeting_langs() is None
+
+
+def test_a_speakers_sessions_share_one_language_without_strays():
+    """The hands-on test: speaker 繁體中文, listeners English and Korean; the
+    English session detected "vi", the Korean one "en". Both listeners must see the
+    same label, and not Vietnamese."""
+    router = _router_with(
+        [
+            _fake_participant("alice", "zh-Hant"),
+            _fake_participant("bob", "en"),
+            _fake_participant("carol", "ko"),
+        ]
+    )
+    shared = router._speaker_language("alice")
+    assert router._speaker_language("alice") is shared
+    shared.report("vi", now=0.0)  # from alice -> en
+    shared.report("en", now=0.1)  # from alice -> ko
+    assert shared.current == "en"
+    router._on_participant_left("alice")
+    assert router._speaker_language("alice") is not shared
+
+
+def test_the_language_context_follows_the_meeting():
+    carol = _fake_participant("carol", "ko")
+    router = _router_with([_fake_participant("alice", "zh-Hant"), carol])
+    shared = router._speaker_language("alice")
+    shared.report("vi")
+    assert shared.current is None  # nobody chose Vietnamese
+    carol.attributes = {PARTICIPANT_LANG_ATTR: NATIVE_LANG}  # carol picks 原文
+    router._set_language_context("alice", shared)
+    assert shared.current == "vi"

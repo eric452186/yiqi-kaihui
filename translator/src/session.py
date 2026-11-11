@@ -85,6 +85,7 @@ from gemini_link import (
     redact,
 )
 from metrics import MetricsSink, SessionStats, SpeechDetector, is_silent
+from source_language import SpeakerLanguage
 
 logger = logging.getLogger("translator.session")
 
@@ -104,6 +105,10 @@ SILENT_CHUNK = bytes(GEMINI_INPUT_SAMPLE_RATE * GEMINI_CHUNK_MS // 1000 * 2)
 # inside speech does not count); an onset older than MAX_LATENCY_SEC is discarded.
 OUTPUT_GAP_SEC = 0.6
 MAX_LATENCY_SEC = 15.0
+
+# Translated speech that stops at least this long while its sentence is unfinished
+# is logged as a mid-sentence pause (a diagnostic, nothing is changed).
+MID_SENTENCE_PAUSE_SEC = 1.5
 
 
 def build_setup(target_lang: str, handle: str | None = None) -> dict:
@@ -196,6 +201,7 @@ class GeminiSession:
         target_lang: str,
         link_factory: LinkFactory | None = None,
         metrics: MetricsSink | None = None,
+        source_language: SpeakerLanguage | None = None,
     ) -> None:
         self._room = room
         self._speaker_identity = speaker_identity
@@ -206,8 +212,11 @@ class GeminiSession:
         self.track_name = f"tx:{speaker_identity}:{target_lang}"
 
         self._audio_source = make_audio_source()
-        # Caption state: detected source language and the open sentence (captions.py).
+        # Caption state: whether the last caption left a sentence open (captions.py).
         self._captions = CaptionSegmenter()
+        # The speaker's detected language, shared by all of the speaker's sessions
+        # (the router passes one per speaker; source_language.py).
+        self._source_language = source_language or SpeakerLanguage()
         self._local_track: rtc.LocalAudioTrack | None = None
         self._track_sid: str | None = None
 
@@ -215,6 +224,7 @@ class GeminiSession:
         self.state = "starting"  # starting | active | reconnecting | suspended | closed
         self._speech = SpeechDetector()
         self._last_audible_out_at = 0.0
+        self._last_text_at = 0.0  # last translated text piece (pause diagnostic)
         self._silence_ms = 0.0  # translated silence played in a row
         # Last time speech was sent (a loud chunk, or kept audio with speech in it).
         self._last_speech_sent_at = 0.0
@@ -918,25 +928,51 @@ class GeminiSession:
                 else:
                     self._metrics.write("latency", **self._ids(), sec=round(latency, 2))
 
+    def _note_text_gap(self) -> None:
+        """Diagnostic (the 2026-11-11 hands-on test heard "你聽…(a few s)…得到我嗎"):
+        a translated text piece that comes MID_SENTENCE_PAUSE_SEC or more after the
+        previous one, while that one left the sentence unfinished, means Gemini's
+        output (text and audio arrive together) stopped in the middle of a sentence.
+        A speaker who pauses makes Gemini send an empty transcription first, which
+        finishes the sentence, so that is not counted."""
+        now = time.monotonic()
+        gap = now - self._last_text_at
+        if (
+            self._last_text_at
+            and self._captions.open_sentence
+            and MID_SENTENCE_PAUSE_SEC <= gap <= MAX_LATENCY_SEC
+        ):
+            self.stats.mid_sentence_pauses += 1
+            logger.warning(
+                "%s: translation paused %.1fs in the middle of a sentence",
+                self.track_name,
+                gap,
+            )
+            self._metrics.write("mid_sentence_pause", **self._ids(), sec=round(gap, 2))
+        self._last_text_at = now
+
     async def _handle_event(self, event: ServerEvent) -> None:
         self.stats.tokens_in += event.tokens_in
         self.stats.tokens_out += event.tokens_out
         for pcm in event.audio:
             await self._play(pcm)
 
-        # Speaker's own words: only the detected language is used (source_lang).
-        if event.input_language and self._captions.input_language(event.input_language):
+        # Speaker's own words: only the detected language is used (source_lang). It
+        # is a vote shared with the speaker's other sessions (source_language.py).
+        if event.input_language and self._source_language.report(event.input_language):
             logger.info(
-                "detected source language for %s -> %s: %s",
+                "source language of %s is now %s (detected by -> %s: %s)",
                 self._speaker_identity,
+                self._source_language.current or "unknown",
                 self._target_lang,
-                self._captions.source_lang,
+                event.input_language,
             )
 
         # Translated transcript -> lk.translation captions, one segment per sentence
         # (captions.py decides `final`).
         if event.output_text is not None:
             if event.output_text:
+                self._note_text_gap()
                 for caption, final in self._captions.output_text(event.output_text):
                     await self._publish_transcript(caption, final=final)
             elif self._captions.pause():
@@ -955,8 +991,8 @@ class GeminiSession:
             "source_identity": self._speaker_identity,
             "final": "true" if final else "false",
         }
-        if self._captions.source_lang:
-            attributes["source_lang"] = self._captions.source_lang
+        if self._source_language.current:
+            attributes["source_lang"] = self._source_language.current
         try:
             # Send each chunk as its own text-stream message; frontend appends.
             writer = await self._room.local_participant.stream_text(

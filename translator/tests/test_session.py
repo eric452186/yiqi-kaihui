@@ -359,7 +359,9 @@ def _input(text: str | None, language: str) -> dict:
 
 async def test_captions_follow_sentences_pauses_and_the_detected_language(harness):
     """Message order recorded from Gemini Live Translate (zh speech -> ja, then the
-    speaker switches to English); no turnComplete ever arrives."""
+    speaker switches to English); no turnComplete ever arrives. The language shown
+    is the one detected most often lately (source_language.py), so it switches
+    once English has been detected more often than Chinese."""
     await _feed(
         harness.session,
         [
@@ -376,6 +378,9 @@ async def test_captions_follow_sentences_pauses_and_the_detected_language(harnes
             _output(None),  # the speaker paused: finish "まず"
             _output(None),  # still quiet: nothing more
             _input(" Good morning,", "en"),
+            _input(" everyone.", "en"),
+            _input(" Let's begin", "en"),
+            _input(None, "en"),
             _output("おはようございます。"),
         ],
     )
@@ -801,6 +806,31 @@ async def test_latency_is_measured_from_speech_onset_to_translated_audio(harness
     samples = list(h.session.stats.latency.samples)
     assert len(samples) == 1
     assert 0.15 < samples[0] < 1.0
+    await h.session.aclose()
+
+
+async def test_a_pause_inside_a_translated_sentence_is_logged(harness, monkeypatch):
+    """Diagnostic for "你聽…(a few seconds)…得到我嗎": translated audio of an
+    unfinished sentence that stops for a while is counted; a pause after a
+    finished sentence is normal and is not."""
+    monkeypatch.setattr(session_module, "MID_SENTENCE_PAUSE_SEC", 0.3)
+
+    def spoken(text: str, data: bytes) -> dict:
+        message = _output(text)
+        message["serverContent"].update(_audio(data)["serverContent"])
+        return message
+
+    h = harness
+    link = await _started(h)
+    link.push(spoken("你聽", VOICE_1))
+    await wait_until(lambda: h.session.stats.captions_sent == 1)
+    await asyncio.sleep(0.4)
+    link.push(spoken("得到我嗎？", VOICE_2))  # noqa: RUF001
+    await wait_until(lambda: h.session.stats.mid_sentence_pauses == 1)
+    await asyncio.sleep(0.4)  # after the question mark the sentence is finished
+    link.push(spoken("好的。", VOICE_1))
+    await wait_until(lambda: h.session.stats.captions_sent == 3)
+    assert h.session.stats.mid_sentence_pauses == 1
     await h.session.aclose()
 
 

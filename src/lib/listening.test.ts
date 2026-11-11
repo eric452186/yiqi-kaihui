@@ -176,6 +176,35 @@ describe("planListening：備援", () => {
     expect(timedOut.nextCheckAt).toBeNull();
   });
 
+  it("Agent 撤下我正在聽的譯音、講者麥克風開著：馬上開始計時，不必等 LiveKit 判斷講者在說話", () => {
+    // 使用者實測（2026-11-11）：金鑰改錯後 Agent 撤下譯音，真人講話卻沒有改播原聲。
+    const quiet = { ...speaker(A, "zh-Hant", false), micOn: true };
+    const withdrawn = plan({ speakers: [quiet], previousTranslationTracks: new Set([txA]) });
+    expect(modeOf(withdrawn)).toBe("waiting");
+    expect(withdrawn.waitStartedAt.get(txA)).toBe(T0);
+    expect(withdrawn.nextCheckAt).toBe(T0 + FALLBACK_WAIT_MS);
+    const timedOut = plan({
+      speakers: [quiet],
+      waitStartedAt: withdrawn.waitStartedAt,
+      now: T0 + FALLBACK_WAIT_MS,
+    });
+    expect(modeOf(timedOut)).toBe("fallback");
+  });
+
+  it("講者靜音後 Agent 關掉的譯音：不計時（不會冒出「無法翻譯」）", () => {
+    const muted = { ...speaker(A, "zh-Hant", false), micOn: false };
+    const result = plan({ speakers: [muted], previousTranslationTracks: new Set([txA]) });
+    expect(modeOf(result)).toBe("waiting");
+    expect(result.waitStartedAt.size).toBe(0);
+    expect(result.nextCheckAt).toBeNull();
+  });
+
+  it("譯音一直都沒有（不是剛被撤下）：照舊等講者開口才計時", () => {
+    const quiet = { ...speaker(A, "zh-Hant", false), micOn: true };
+    const result = plan({ speakers: [quiet], previousTranslationTracks: new Set() });
+    expect(result.waitStartedAt.size).toBe(0);
+  });
+
   it("講者中途停頓不重新計時", () => {
     const started = plan({ speakers: [speaker(A, "zh-Hant", true)] });
     const paused = plan({

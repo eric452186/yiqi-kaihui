@@ -97,15 +97,3 @@ def test_spaces_inside_an_open_sentence_are_kept():
     seg.output_text("Hello")
     assert seg.output_text(" ") == [(" ", False)]
     assert seg.output_text("world.") == [("world.", True)]
-
-
-def test_input_language_tracks_the_detected_language():
-    seg = CaptionSegmenter()
-    assert seg.source_lang is None
-    assert seg.input_language("zh") is True
-    assert seg.input_language("zh") is False  # unchanged
-    assert seg.input_language(None) is False  # missing keeps the last one
-    assert seg.input_language(" ") is False
-    assert seg.source_lang == "zh"
-    assert seg.input_language("en") is True  # the speaker switched language
-    assert seg.source_lang == "en"

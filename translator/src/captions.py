@@ -17,8 +17,9 @@ on for `final`. Instead:
   an empty final marker, so a sentence without punctuation (e.g. Thai) still ends;
 - `turnComplete` (if Gemini ever sends one) and the session closing do the same.
 
-The detected source language comes from `inputTranscription.languageCode` (e.g. "zh",
-"en", "ja") and is attached to every caption as `source_lang`.
+The detected source language (`inputTranscription.languageCode`, e.g. "zh", "en") is
+attached to every caption as `source_lang`; it is decided per speaker, across all of
+the speaker's sessions (source_language.py).
 """
 
 from __future__ import annotations
@@ -67,20 +68,17 @@ def _has_words(text: str) -> bool:
 
 
 class CaptionSegmenter:
-    """Tracks one session's caption state: the detected source language, and whether
-    the last caption sent was an unfinished sentence (an open segment on the frontend)."""
+    """Tracks one session's caption state: whether the last caption sent was an
+    unfinished sentence (an open segment on the frontend). The detected source
+    language is shared by the speaker's sessions (source_language.py)."""
 
     def __init__(self) -> None:
-        self.source_lang: str | None = None
         self._open = False
 
-    def input_language(self, code: str | None) -> bool:
-        """Record `inputTranscription.languageCode`; returns True when it changed."""
-        code = (code or "").strip()
-        if not code or code == self.source_lang:
-            return False
-        self.source_lang = code
-        return True
+    @property
+    def open_sentence(self) -> bool:
+        """The last caption sent left a sentence unfinished."""
+        return self._open
 
     def output_text(self, text: str) -> list[tuple[str, bool]]:
         """Captions to send for one `outputTranscription` text: (text, final) pairs."""

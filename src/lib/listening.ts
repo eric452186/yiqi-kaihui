@@ -55,6 +55,8 @@ export interface RemoteSpeaker {
   lang: string | undefined;
   /** LiveKit 伺服器判斷的「正在說話」（不訂閱原聲也知道）。 */
   speaking: boolean;
+  /** 麥克風開著（有發布、沒靜音）。沒給時當成關著。 */
+  micOn?: boolean;
 }
 
 export interface ListeningInput {
@@ -65,6 +67,8 @@ export interface ListeningInput {
   agentPresent: boolean;
   /** 翻譯 Agent 已發布的譯音音軌名稱。 */
   translationTracks: ReadonlySet<string>;
+  /** 上一次計算時的譯音音軌名稱（用來發現 Agent 剛撤下一條譯音）。沒給時當成沒有。 */
+  previousTranslationTracks?: ReadonlySet<string>;
   /** 上一次算出來的計時：等某條譯音音軌從什麼時候開始（毫秒；key＝譯音音軌名稱）。 */
   waitStartedAt: ReadonlyMap<string, number>;
   now: number;
@@ -111,6 +115,15 @@ export function planListening(input: ListeningInput): ListeningPlan {
       startedAt = Math.min(startedAt ?? Number.POSITIVE_INFINITY, now - FALLBACK_WAIT_MS);
     } else if (startedAt === undefined && speaker.speaking) {
       // 講者開口才開始計時；之後停頓也不重新計時。
+      startedAt = now;
+    } else if (
+      startedAt === undefined &&
+      speaker.micOn &&
+      input.previousTranslationTracks?.has(trackName)
+    ) {
+      // Agent 剛撤下我正在聽的譯音（Gemini 出錯、連線斷太久），講者麥克風又開著：
+      // 從撤下這一刻開始計時，不必等 LiveKit 判斷講者在說話（使用者實測：真人說話時
+      // 沒有改播原聲）。講者靜音後 Agent 關掉的譯音不算（不會冒出「無法翻譯」）。
       startedAt = now;
     }
 
