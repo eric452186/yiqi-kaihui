@@ -5,6 +5,7 @@ import { facingModeFromLocalTrack, type LocalVideoTrack } from "livekit-client";
 import { Dropdown, type DropdownOption } from "@/components/ui/Dropdown";
 import { Icon, type IconName } from "@/components/ui/Icon";
 import { Logo } from "@/components/ui/Logo";
+import { Tooltip } from "@/components/ui/Tooltip";
 import { MAX_NAME_LENGTH } from "@/lib/config";
 import { buildDeviceOptions, pickSelectedDevice, type DeviceOption } from "@/lib/devices";
 import { useStoredDisplayName } from "@/lib/hooks";
@@ -266,18 +267,19 @@ function PreviewToggle({
   onClick: () => void;
 }) {
   return (
-    <button
-      type="button"
-      aria-label={label}
-      title={label}
-      disabled={disabled}
-      onClick={onClick}
-      className={`state-layer focus-ring grid size-14 place-items-center rounded-full text-white [--focus-ring:var(--color-active)] ${
-        on ? "border border-white" : "bg-hangup"
-      }`}
-    >
-      <Icon name={on ? onIcon : offIcon} />
-    </button>
+    <Tooltip label={label}>
+      <button
+        type="button"
+        aria-label={label}
+        disabled={disabled}
+        onClick={onClick}
+        className={`state-layer focus-ring grid size-14 place-items-center rounded-full text-white [--focus-ring:var(--color-active)] ${
+          on ? "border border-white" : "bg-hangup"
+        }`}
+      >
+        <Icon name={on ? onIcon : offIcon} />
+      </button>
+    </Tooltip>
   );
 }
 
@@ -320,13 +322,16 @@ function DevicePill<T extends string>({
   onChange: (value: T) => void;
 }) {
   const selected = options.find((option) => option.value === value) ?? options[0];
+  const label = strings.preJoin.deviceLabel(kind, selected?.label ?? "");
   return (
+    // 選單按鈕寬度有限、裝置名稱常被截斷：滑鼠提示顯示完整名稱。
+    <Tooltip label={label} tone="dark">
     <Dropdown
       options={options}
       value={value}
       onChange={onChange}
       menuLabel={kind}
-      triggerLabel={strings.preJoin.deviceLabel(kind, selected?.label ?? "")}
+      triggerLabel={label}
       triggerClassName="state-layer focus-ring flex h-8 w-[168px] items-center gap-1.5 rounded-full border border-outline-variant pr-1 pl-3 text-sm text-on-surface-variant aria-expanded:bg-selected-light"
       renderTrigger={({ selected: current }) => (
         <>
@@ -339,5 +344,6 @@ function DevicePill<T extends string>({
       optionClassName="flex h-12 items-center px-4 text-sm text-on-surface not-aria-selected:data-active:bg-on-surface/8 aria-selected:bg-selected-light"
       menuMinWidth={280}
     />
+    </Tooltip>
   );
 }

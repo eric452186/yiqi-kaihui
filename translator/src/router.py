@@ -3,17 +3,24 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
+from collections.abc import Callable
 
 from livekit import rtc
 
 from config import (
+    CONFIG_POLL_SEC,
     NATIVE_LANG,
     PARTICIPANT_LANG_ATTR,
     RECONCILE_DEBOUNCE_SEC,
     SESSION_GRACE_SEC,
+    STATS_LOG_INTERVAL_SEC,
     SUPPORTED_LANGS,
+    TRANSLATOR_MARKER_ATTR,
+    gemini_settings_fingerprint,
 )
+from metrics import MetricsSink, process_status
 from session import GeminiSession
 
 logger = logging.getLogger("translator.router")
@@ -41,11 +48,26 @@ class TranslationRouter:
 
     Mute or last-listener-leaves triggers a SESSION_GRACE_SEC teardown so brief
     coughs/toggles don't thrash Gemini connections.
+
+    Stage 5 additions: a re-subscribed speaker track is handed to the running
+    sessions (after a LiveKit reconnect the old track object no longer delivers
+    audio); the Gemini key/model in translator/.env.local is polled and changes
+    reconnect every session; a second translator agent in the room makes the one
+    with the larger identity leave; an "agent status" line is logged regularly.
     """
 
-    def __init__(self, room: rtc.Room, gemini_api_key: str) -> None:
+    def __init__(
+        self,
+        room: rtc.Room,
+        *,
+        on_duplicate: Callable[[], None] | None = None,
+        metrics: MetricsSink | None = None,
+    ) -> None:
         self._room = room
-        self._gemini_api_key = gemini_api_key
+        self._on_duplicate = on_duplicate
+        self._metrics = metrics or MetricsSink(None)
+        self._yielded = False
+        self._lk_reconnects = 0
 
         # Per-speaker mic track that is currently subscribed and unmuted.
         self._speaker_tracks: dict[str, rtc.RemoteAudioTrack] = {}
@@ -60,6 +82,7 @@ class TranslationRouter:
         # the GC from collecting them mid-shutdown.
         self._detached_tasks: set[asyncio.Task] = set()
 
+        self._background: list[asyncio.Task] = []
         self._reconcile_handle: asyncio.TimerHandle | None = None
         self._reconcile_lock = asyncio.Lock()
 
@@ -70,6 +93,7 @@ class TranslationRouter:
 
         @room.on("participant_connected")
         def _on_conn(_: rtc.RemoteParticipant) -> None:
+            self._check_duplicate_agents()
             self._schedule_reconcile()
 
         @room.on("participant_disconnected")
@@ -79,6 +103,7 @@ class TranslationRouter:
 
         @room.on("participant_attributes_changed")
         def _on_attrs(_changed: dict[str, str], _p: rtc.Participant) -> None:
+            self._check_duplicate_agents()
             self._schedule_reconcile()
 
         @room.on("track_subscribed")
@@ -92,7 +117,7 @@ class TranslationRouter:
             if track.kind == rtc.TrackKind.KIND_AUDIO and isinstance(
                 track, rtc.RemoteAudioTrack
             ):
-                self._speaker_tracks[participant.identity] = track
+                self._set_speaker_track(participant.identity, track)
                 self._schedule_reconcile()
 
         @room.on("track_unsubscribed")
@@ -102,7 +127,8 @@ class TranslationRouter:
             participant: rtc.RemoteParticipant,
         ) -> None:
             if track.kind == rtc.TrackKind.KIND_AUDIO:
-                self._speaker_tracks.pop(participant.identity, None)
+                if self._speaker_tracks.get(participant.identity) is track:
+                    self._speaker_tracks.pop(participant.identity, None)
                 self._schedule_reconcile()
 
         @room.on("track_muted")
@@ -111,6 +137,18 @@ class TranslationRouter:
 
         @room.on("track_unmuted")
         def _on_unmuted(_pub: rtc.TrackPublication, _p: rtc.Participant) -> None:
+            self._schedule_reconcile()
+
+        @room.on("reconnecting")
+        def _on_reconnecting() -> None:
+            self._lk_reconnects += 1
+            logger.warning("agent lost its LiveKit connection; reconnecting")
+            self._metrics.write("lk_reconnecting", room=self._room_name())
+
+        @room.on("reconnected")
+        def _on_reconnected() -> None:
+            logger.info("agent reconnected to LiveKit")
+            self._metrics.write("lk_reconnected", room=self._room_name())
             self._schedule_reconcile()
 
         # Backfill any participants/tracks already present at startup.
@@ -125,12 +163,24 @@ class TranslationRouter:
                 ):
                     self._speaker_tracks[p.identity] = pub.track
 
+        self._background = [
+            asyncio.create_task(self._watch_config(), name="router/config"),
+            asyncio.create_task(self._log_stats_periodically(), name="router/stats"),
+        ]
+        self._check_duplicate_agents()
         self._schedule_reconcile()
 
     async def aclose(self) -> None:
         if self._reconcile_handle:
             self._reconcile_handle.cancel()
             self._reconcile_handle = None
+
+        for task in self._background:
+            task.cancel()
+        for task in self._background:
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+        self._background.clear()
 
         for task in self._grace_tasks.values():
             task.cancel()
@@ -141,6 +191,17 @@ class TranslationRouter:
             return_exceptions=True,
         )
         self._sessions.clear()
+
+    # --- Speaker tracks ----------------------------------------------------
+
+    def _set_speaker_track(self, identity: str, track: rtc.RemoteAudioTrack) -> None:
+        """Remember the speaker's current mic track and hand it to their running
+        sessions (a re-subscription, e.g. after the agent reconnected to LiveKit,
+        gives a new track object; the old one stops delivering audio)."""
+        self._speaker_tracks[identity] = track
+        for (speaker, _lang), session in self._sessions.items():
+            if speaker == identity and session.speaker_track is not track:
+                session.update_track(track)
 
     # --- Reconciliation ----------------------------------------------------
 
@@ -185,7 +246,7 @@ class TranslationRouter:
                     speaker_identity=speaker_identity,
                     speaker_track=track,
                     target_lang=target_lang,
-                    gemini_api_key=self._gemini_api_key,
+                    metrics=self._metrics,
                 )
                 self._sessions[key] = session
                 try:
@@ -198,6 +259,12 @@ class TranslationRouter:
                         exc,
                     )
                     self._sessions.pop(key, None)
+
+            # A session whose speaker got a new track while it was being created.
+            for (speaker, _lang), session in self._sessions.items():
+                track = self._speaker_tracks.get(speaker)
+                if track is not None and session.speaker_track is not track:
+                    session.update_track(track)
 
     def _compute_desired_sessions(self) -> set[SessionKey]:
         target_langs = self._listener_target_langs()
@@ -277,3 +344,100 @@ class TranslationRouter:
                 task = asyncio.create_task(session.aclose())
                 self._detached_tasks.add(task)
                 task.add_done_callback(self._detached_tasks.discard)
+
+    # --- Duplicate translators -----------------------------------------------
+
+    def _check_duplicate_agents(self) -> None:
+        """Two translator agents in one room (e.g. two re-dispatch requests at the
+        same moment) would publish the same tx tracks twice: the one with the
+        larger identity leaves. The frontend listens to the smaller one too."""
+        if self._yielded or self._on_duplicate is None:
+            return
+        me = getattr(self._room.local_participant, "identity", None)
+        if not isinstance(me, str) or not me:
+            return
+        for p in self._room.remote_participants.values():
+            if not _is_agent(p) or not isinstance(p.identity, str):
+                continue
+            if (p.attributes or {}).get(TRANSLATOR_MARKER_ATTR) != "1":
+                continue
+            if p.identity < me:
+                self._yielded = True
+                logger.warning(
+                    "another translator agent (%s) is in room %s; leaving so listeners hear one translation",
+                    p.identity,
+                    self._room_name(),
+                )
+                self._on_duplicate()
+                return
+
+    # --- Settings and statistics ---------------------------------------------
+
+    def _room_name(self) -> str:
+        return str(getattr(self._room, "name", "") or "")
+
+    async def _watch_config(self) -> None:
+        """Re-read the Gemini key/model (translator/.env.local) and reconnect every
+        session when they change, so a fixed or broken key takes effect at once."""
+        last = gemini_settings_fingerprint()
+        while True:
+            await asyncio.sleep(CONFIG_POLL_SEC)
+            current = gemini_settings_fingerprint()
+            if current == last:
+                continue
+            last = current
+            logger.info(
+                "Gemini key or model changed; reconnecting %d translation(s) in room %s",
+                len(self._sessions),
+                self._room_name(),
+            )
+            self._metrics.write("config_changed", room=self._room_name())
+            for session in self._sessions.values():
+                session.config_changed()
+
+    async def _log_stats_periodically(self) -> None:
+        while True:
+            await asyncio.sleep(STATS_LOG_INTERVAL_SEC)
+            self.log_stats()
+
+    def log_stats(self) -> None:
+        status = process_status()
+        sessions = [
+            {
+                "speaker": speaker,
+                "target": lang,
+                "state": session.state,
+                "published": session.published,
+                **session.stats.summary(),
+            }
+            for (speaker, lang), session in self._sessions.items()
+        ]
+        logger.info(
+            "agent status room=%s sessions=%d lk_reconnects=%d rss_mb=%s parent_rss_mb=%s tasks=%s",
+            self._room_name(),
+            len(sessions),
+            self._lk_reconnects,
+            status.get("rss_mb"),
+            status.get("parent_rss_mb"),
+            status.get("tasks"),
+        )
+        for s in sessions:
+            logger.info(
+                "  %s -> %s: state=%s published=%s links=%s go_aways=%s drops=%s fatal=%s latency_p50=%s",
+                s["speaker"],
+                s["target"],
+                s["state"],
+                s["published"],
+                s["links"],
+                s["go_aways"],
+                s["drops"],
+                s["fatal"],
+                s["latency_p50"],
+            )
+        self._metrics.write(
+            "status",
+            room=self._room_name(),
+            lk_reconnects=self._lk_reconnects,
+            **status,
+            sessions=sessions,
+        )

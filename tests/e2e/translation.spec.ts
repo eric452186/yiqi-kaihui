@@ -8,7 +8,6 @@ import {
   chooseLanguage,
   controlButton,
   debugSpeaker,
-  dispatchTranslator,
   joinFromPreJoin,
   listParticipants,
   remoteAudioPeak,
@@ -222,8 +221,14 @@ test("A 說中文：B（日文）只聽 AI 譯音並看到日文字幕、C（原
     await expect.poll(() => remoteAudioPeak(b), { timeout: 15_000 }).toBeGreaterThan(0.02);
   });
 
-  await test.step("重新派送翻譯 Agent：tx 音軌出現後，B 自動切回 AI 譯音", async () => {
-    await dispatchTranslator(code);
+  await test.step("網站自動把翻譯 Agent 叫回來（階段 5）：tx 音軌出現後，B 自動切回 AI 譯音", async () => {
+    // 不用手動派送：Agent 不在房間約 10 秒後，會議中的網頁請 POST /api/translator 派回來。
+    await expect
+      .poll(async () => (await listParticipants(code)).some((p) => p.isAgent), {
+        message: "翻譯 Agent 沒有被自動叫回",
+        timeout: 45_000,
+      })
+      .toBe(true);
     await expect(debugSpeaker(b, aIdentity)).toHaveAttribute("data-listening", "translation", {
       timeout: 45_000,
     });

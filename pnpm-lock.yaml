@@ -4,16 +4,21 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  livekit-client@2.19.0:
+    hash: 7ecab4c2cd0640d64d285ef1029c41307cdaad14ae18914b361ac718b53c75f4
+    path: patches/livekit-client@2.19.0.patch
+
 importers:
 
   .:
     dependencies:
       '@livekit/components-react':
         specifier: ^2.9.21
-        version: 2.9.21(livekit-client@2.19.0(@types/dom-mediacapture-record@1.0.22))(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(tslib@2.8.1)
+        version: 2.9.21(livekit-client@2.19.0(patch_hash=7ecab4c2cd0640d64d285ef1029c41307cdaad14ae18914b361ac718b53c75f4)(@types/dom-mediacapture-record@1.0.22))(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(tslib@2.8.1)
       livekit-client:
         specifier: ^2.19.0
-        version: 2.19.0(@types/dom-mediacapture-record@1.0.22)
+        version: 2.19.0(patch_hash=7ecab4c2cd0640d64d285ef1029c41307cdaad14ae18914b361ac718b53c75f4)(@types/dom-mediacapture-record@1.0.22)
       livekit-server-sdk:
         specifier: ^2.15.2
         version: 2.15.3
@@ -2771,21 +2776,21 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.5.5
 
-  '@livekit/components-core@0.12.13(livekit-client@2.19.0(@types/dom-mediacapture-record@1.0.22))(tslib@2.8.1)':
+  '@livekit/components-core@0.12.13(livekit-client@2.19.0(patch_hash=7ecab4c2cd0640d64d285ef1029c41307cdaad14ae18914b361ac718b53c75f4)(@types/dom-mediacapture-record@1.0.22))(tslib@2.8.1)':
     dependencies:
       '@floating-ui/dom': 1.7.4
-      livekit-client: 2.19.0(@types/dom-mediacapture-record@1.0.22)
+      livekit-client: 2.19.0(patch_hash=7ecab4c2cd0640d64d285ef1029c41307cdaad14ae18914b361ac718b53c75f4)(@types/dom-mediacapture-record@1.0.22)
       loglevel: 1.9.1
       rxjs: 7.8.2
       tslib: 2.8.1
 
-  '@livekit/components-react@2.9.21(livekit-client@2.19.0(@types/dom-mediacapture-record@1.0.22))(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(tslib@2.8.1)':
+  '@livekit/components-react@2.9.21(livekit-client@2.19.0(patch_hash=7ecab4c2cd0640d64d285ef1029c41307cdaad14ae18914b361ac718b53c75f4)(@types/dom-mediacapture-record@1.0.22))(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(tslib@2.8.1)':
     dependencies:
-      '@livekit/components-core': 0.12.13(livekit-client@2.19.0(@types/dom-mediacapture-record@1.0.22))(tslib@2.8.1)
+      '@livekit/components-core': 0.12.13(livekit-client@2.19.0(patch_hash=7ecab4c2cd0640d64d285ef1029c41307cdaad14ae18914b361ac718b53c75f4)(@types/dom-mediacapture-record@1.0.22))(tslib@2.8.1)
       clsx: 2.1.1
       events: 3.3.0
       jose: 6.2.3
-      livekit-client: 2.19.0(@types/dom-mediacapture-record@1.0.22)
+      livekit-client: 2.19.0(patch_hash=7ecab4c2cd0640d64d285ef1029c41307cdaad14ae18914b361ac718b53c75f4)(@types/dom-mediacapture-record@1.0.22)
       react: 19.2.4
       react-dom: 19.2.4(react@19.2.4)
       tslib: 2.8.1
@@ -4171,7 +4176,7 @@ snapshots:
       lightningcss-win32-arm64-msvc: 1.33.0
       lightningcss-win32-x64-msvc: 1.33.0
 
-  livekit-client@2.19.0(@types/dom-mediacapture-record@1.0.22):
+  livekit-client@2.19.0(patch_hash=7ecab4c2cd0640d64d285ef1029c41307cdaad14ae18914b361ac718b53c75f4)(@types/dom-mediacapture-record@1.0.22):
     dependencies:
       '@livekit/mutex': 1.1.1
       '@livekit/protocol': 1.45.8

@@ -7,7 +7,12 @@ from collections.abc import AsyncIterator
 
 from livekit import rtc
 
-from config import AUDIO_CHANNELS, GEMINI_INPUT_SAMPLE_RATE, GEMINI_OUTPUT_SAMPLE_RATE
+from config import (
+    AUDIO_CHANNELS,
+    GEMINI_CHUNK_MS,
+    GEMINI_INPUT_SAMPLE_RATE,
+    GEMINI_OUTPUT_SAMPLE_RATE,
+)
 
 logger = logging.getLogger("translator.audio")
 
@@ -15,13 +20,15 @@ logger = logging.getLogger("translator.audio")
 async def iter_pcm_for_gemini(
     track: rtc.RemoteAudioTrack,
 ) -> AsyncIterator[bytes]:
-    """Read PCM frames from a LiveKit track, downsample to 16 kHz mono,
-    yield raw little-endian int16 bytes ready for Gemini Live input."""
+    """Read PCM frames from a LiveKit track, downsample to 16 kHz mono, and yield
+    100 ms chunks of raw little-endian int16 bytes ready for Gemini Live input
+    (the Live Translate guide recommends 100 ms; the example sent 10 ms frames)."""
 
     stream = rtc.AudioStream(
         track,
         sample_rate=GEMINI_INPUT_SAMPLE_RATE,
         num_channels=AUDIO_CHANNELS,
+        frame_size_ms=GEMINI_CHUNK_MS,
     )
     try:
         async for ev in stream:

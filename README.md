@@ -1,143 +1,59 @@
-> **來源說明**：本專案（譯起開會）以 LiveKit 官方範例 [livekit-examples/gemini-live-translate](https://github.com/livekit-examples/gemini-live-translate)（MIT 授權）為基礎修改，取自上游 commit [`4fe4eac`](https://github.com/livekit-examples/gemini-live-translate/commit/4fe4eac4391807c2279b4167d99906a2a3676159)（2026-10-22），授權條款見 [LICENSE](LICENSE)。以下暫時保留範例原本的英文說明。
+# 譯起開會：多語言視訊會議
 
-# Live Translate
+> **來源說明**：本專案以 LiveKit 官方範例 [livekit-examples/gemini-live-translate](https://github.com/livekit-examples/gemini-live-translate)（MIT 授權）為基礎修改，取自上游 commit [`4fe4eac`](https://github.com/livekit-examples/gemini-live-translate/commit/4fe4eac4391807c2279b4167d99906a2a3676159)（2026-10-22），授權條款見 [LICENSE](LICENSE)。範例原本的英文說明（含部署方式）在 [docs/example-README.md](docs/example-README.md)。
 
-Multi-language video calls. Everyone picks their language. Translation spins up on demand.
-
-Powered by [LiveKit Agents](https://docs.livekit.io/agents/) (Python worker) and the [Gemini Live API](https://ai.google.dev/gemini-api/docs/live).
-
-![architecture](https://img.shields.io/badge/architecture-peer--call-1A1917) ![agent](https://img.shields.io/badge/agent-python-3776AB) ![web](https://img.shields.io/badge/web-nextjs-000000)
+在網頁上開視訊會議，每個人選自己想聽的語言。別人說外語時，你會聽到 **AI 翻譯的聲音**（Gemini 3.5 Live Translate，保留講者的語氣、節奏和音高），畫面下方同時出現你的語言的**字幕**。說同一種語言的人，彼此直接聽原聲。
 
 ---
 
-## What it does
+## 怎麼開會
 
-Anyone with the link joins as a peer. Each participant picks one language — that's what they speak **and** what they want to hear everyone else in. When someone speaks, a Gemini Live session translates their audio into every other distinct language present in the room, on demand. Same-language pairs hear each other natively, no Gemini cost.
+1. **發起會議**：打開網站，按藍色的「發起會議」，會得到一個像 `abc-defg-hij` 的會議代碼。
+   要加入別人的會議：在「輸入會議代碼或連結」貼上代碼或整個連結，按「加入」。
+2. **會前預覽**：確認鏡頭畫面、選麥克風／喇叭／鏡頭，輸入名字（下次會記得），按「立即加入」。
+3. **邀請別人**：發起人進會議時，左下角會出現「你的會議已準備就緒」，按複製圖示把連結傳給對方。之後也可以按右下角「會議詳細資料」再複製。
+4. **選語言**：按底部的「語音翻譯」（文字方塊圖示），在「你偏好的語言」選一種語言。
+   - 選「原文」：大家都聽原聲、沒有字幕（預設）。
+   - 選一種語言：說其他語言的人，你會聽到翻成這種語言的 AI 譯音，畫面下方有字幕；講者的畫面右上角會顯示「翻譯自中文」之類的標籤。
+   - 每個人自己選，不影響別人；下次開會會記得。
+5. **離開**：按紅色的掛斷鈕。「你已離開會議」頁面可以按「重新加入」回到同一場，或「返回主畫面」。
 
-- 8-person rooms by default (configurable)
-- 16 supported languages plus "None — native passthrough"
-- Camera + mic default off; toggle on when you're ready
-- Captions sidebar (per listener, in their chosen language) with auto-scroll transcripts
-- LiveKit Cloud Agents-ready: deploy the Python worker, the frontend dispatches it via room config on token mint
+小提醒：
+- **請戴耳機**，避免喇叭的聲音（包括 AI 譯音）又被麥克風收進去。
+- 翻譯大約慢 3 秒，這是正常的。
+- 每場會議最多 8 個人。
+- 鍵盤也能操作：Tab 移動、Enter 按下、Esc 關閉右側面板；滑鼠停在按鈕上會出現按鈕名稱。
 
-## How it works
+## 畫面上的提示是什麼意思
 
-```mermaid
-flowchart LR
-    Alice(["Alice<br/>EN"])
-    Bob(["Bob<br/>ES"])
-    Agent["<b>Translator agent</b><br/>Python worker<br/>one per LiveKit room"]
-
-    Alice -- mic --> Agent
-    Bob -- mic --> Agent
-    Agent -- "tx:bob:en" --> Alice
-    Agent -- "tx:alice:es" --> Bob
-```
-
-Each participant's chosen language lives in their LiveKit `attributes.lang`. The agent watches `participantAttributesChanged` and reconciles a map of `(speaker, target_lang)` sessions — one Gemini Live session per pair, skipping pairs where source == target.
-
-For each active pair the agent publishes two things into the room:
-
-- an audio track named **`tx:<speaker>:<target_lang>`** carrying the translated speech
-- a **`lk.translation`** text-stream carrying the matching captions, tagged with `target_lang`
-
-The frontend subscribes to either the native mic or the matching `tx:*` track for each peer, based on the same `(listener_lang, speaker_lang)` predicate.
-
-## Quick start
-
-You need:
-- Node.js 20+, [pnpm](https://pnpm.io/) (or run `corepack enable` and let the repo's `packageManager` field pin it)
-- Python 3.11+, [uv](https://docs.astral.sh/uv/)
-- A [LiveKit Cloud](https://cloud.livekit.io) project (free tier works)
-- A [Gemini API key](https://aistudio.google.com/apikey)
-
-```bash
-# 1. Install deps and seed env files
-pnpm run setup
-
-# 2. Fill in credentials in .env.local and translator/.env.local
-#    LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET (both files)
-#    GEMINI_API_KEY (translator/.env.local only)
-
-# 3. Run frontend + agent worker together
-pnpm run dev
-```
-
-Open <http://localhost:3000>, click **Create session**, share the URL with another browser, pick different languages, unmute.
-
-## Repo layout
-
-```
-gemini-live-translate-livekit/
-├── src/                                # Next.js 16 frontend
-│   ├── app/
-│   │   ├── page.tsx                    # Landing
-│   │   ├── api/token/route.ts          # Mints token + dispatches translator agent
-│   │   └── session/[id]/
-│   │       ├── page.tsx                # Pre-flight (name + language)
-│   │       └── room/                   # In-call UI
-│   │           ├── RoomClient.tsx
-│   │           ├── InCall.tsx
-│   │           ├── VideoGrid.tsx       + ParticipantTile, SelfView
-│   │           ├── ControlBar.tsx      + LanguagePill
-│   │           ├── CaptionsSidebar.tsx
-│   │           └── useTranslationRouting.ts
-│   └── lib/
-│       ├── languages.ts                # 16 languages + "none" sentinel
-│       └── config.ts                   # Caps, attribute keys
-└── translator/                         # Python LiveKit Agents worker
-    ├── src/
-    │   ├── agent.py                    # @server.rtc_session(agent_name="gemini-translator")
-    │   ├── router.py                   # TranslationRouter (reconcile loop)
-    │   ├── session.py                  # GeminiSession (one per speaker→target pair)
-    │   ├── audio.py                    # PCM glue
-    │   └── config.py                   # Model id, debounce, grace, etc.
-    ├── tests/test_router.py            # Demand-set computation
-    ├── pyproject.toml
-    ├── Dockerfile                      # For LiveKit Cloud Agents deploy
-    └── livekit.toml
-```
-
-## Deploy
-
-**Agent** — to LiveKit Cloud Agents:
-```bash
-cd translator
-lk agent create --secrets-file .env.local .   # first time
-lk agent deploy                               # subsequent deploys
-```
-
-**Frontend** — anywhere that runs Next.js. The repo includes a `Dockerfile` for container deploys (Cloud Run, Fly.io, Render, etc.). For Vercel, no special config needed since the only API route is `/api/token` and it's stateless.
-
-Set on the frontend host:
-- `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`
-
-Set on the agent host:
-- `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `GEMINI_API_KEY`
-
-## Configuration
-
-Caps in `src/lib/config.ts` and `translator/src/config.py` — adjust together:
-
-| Setting | Default | Where |
+| 看到的提示 | 意思 | 要做什麼 |
 |---|---|---|
-| Max participants per room | 8 | `MAX_PARTICIPANTS` (token route) |
-| Session TTL | 4h | token route `ttl` |
-| Empty-room timeout | 60s | token route |
-| Session grace on mute | 10s | `SESSION_GRACE_SEC` (agent) |
-| Reconcile debounce | 250ms | `RECONCILE_DEBOUNCE_SEC` (agent) |
-| Gemini model | `gemini-3.5-live-translate-preview` | `GEMINI_MODEL` (agent) |
+| 講者畫面上「無法翻譯」 | 翻譯暫時不能用（例如翻譯程式重新啟動中、Gemini 額度用完或金鑰設定錯誤），先改播講者的原聲 | 不用做事。網站會自動把翻譯叫回來，恢復後自動切回 AI 譯音 |
+| 「連線中斷，正在重新連線…」 | 網路斷了（或手機切到背景後被瀏覽器暫停） | 等網路恢復就會自動接回，出現「已重新連線」；斷超過 3 分鐘會到「你已離開會議」，按「重新加入」 |
+| 「麥克風已中斷連線，改用「…」」 | 麥克風被拔掉，已自動改用另一個麥克風 | 不用做事 |
+| 「找不到麥克風，接上後會自動開啟」 | 電腦上已經沒有麥克風，麥克風先關掉 | 接上麥克風就會自動打開（鏡頭也一樣） |
+| 「瀏覽器暫停了會議的聲音」 | 瀏覽器擋下自動播放 | 按旁邊的「播放聲音」 |
+| 「這場會議已滿（最多 8 人）」 | 已經有 8 個人 | 等有人離開再按「立即加入」 |
+| 「無法使用鏡頭和麥克風」 | 瀏覽器沒有允許這個網站用鏡頭／麥克風 | 照畫面上的步驟到網址列左邊的網站設定改成「允許」 |
 
-## Tech stack
+## 給管理這個專案的人
 
-- **Frontend** — Next.js 16 (Turbopack), React 19, `@livekit/components-react`, `livekit-client`
-- **Token mint** — `livekit-server-sdk` (`RoomAgentDispatch` + `RoomConfiguration`)
-- **Agent runtime** — `livekit-agents` 1.5 with `AgentServer.rtc_session()`
-- **Translation** — Gemini Live API (raw v1beta `BidiGenerateContent` WebSocket with `translationConfig`)
-- **Audio I/O** — `livekit.rtc.AudioStream` (16 kHz mono in) + `AudioSource` (24 kHz mono out)
-- **Typography** — Instrument Serif (display), DM Sans (body), DM Mono (status)
-- **Package management** — `pnpm` + `uv`
+日常的事都可以直接跟 Claude Code 說，不用自己打指令（括號裡是它會執行的指令）。
 
-## License
+| 想做的事 | 跟 Claude 說 |
+|---|---|
+| 在自己電腦上開來用 | 「啟動網站和翻譯 Agent」（`pnpm run dev`），然後用 Chrome 打開 http://localhost:3000 |
+| 跑網站的全部測試 | 「跑前端測試」（`pnpm test:web`：單元測試＋建置＋金鑰外洩檢查＋端對端測試，約 10 分鐘） |
+| 跑翻譯 Agent 的測試 | 「跑 Agent 測試」（`pnpm test:agent`） |
+| 30 分鐘長時間測試 | 「跑長測」（`pnpm test:long`，報告寫在 [docs/long-test-report.md](docs/long-test-report.md)） |
+| 檢查金鑰有沒有外洩 | 「檢查金鑰」（`pnpm check:secrets`） |
+| 測試金鑰錯誤時會不會改播原聲 | 「測金鑰錯誤」（`pnpm test:bad-key`，會暫時改動金鑰檔並自動還原） |
 
-MIT
+**金鑰**：放在根目錄的 `.env.local`（LiveKit）與 `translator/.env.local`（LiveKit＋Gemini），都不會上傳到 git。用 Code 分頁的檔案窗格打開來貼，不要貼在對話裡。改了 Gemini 金鑰，翻譯 Agent 幾秒內就會用新的，不用重新啟動。
+
+**額度與費用**（2026-11 的資料，以 Google AI Studio 與 LiveKit 後台顯示為準）：
+- Gemini Live Translate 依送過去的聲音計算：每組翻譯（一位講者翻成一種語言）在講者**說話時**約每秒 50 個 token（聽進去、翻出來各約 25）。講者安靜時翻譯 Agent 不送聲音，不算用量。免費層有額度上限：30 分鐘長測（3 人各說一種語言、同時 6 組翻譯）大約每 5 分鐘有一組出現「無法翻譯」（先聽原聲），15–46 秒後自動恢復；要完全沒有中斷需要付費層或同時翻譯的組數少一些。付費約每分鐘 0.037 美元。
+- LiveKit Cloud 免費方案：參與者每月 5,000 分鐘、翻譯 Agent 每月 1,000 分鐘。
+- 端對端測試和長測會用到真的 LiveKit 與 Gemini 額度（長測 30 分鐘：6 組翻譯，實際送給 Gemini 的聲音約 55 分鐘）。
+
+**更多說明**：規格、進度、技術細節與已知問題都在 [CLAUDE.md](CLAUDE.md)。

@@ -1,6 +1,8 @@
 "use client";
 
+import type { Ref } from "react";
 import { Icon, type IconName } from "@/components/ui/Icon";
+import { Tooltip } from "@/components/ui/Tooltip";
 import { useMinuteClock } from "@/lib/hooks";
 import { strings } from "@/lib/strings";
 import { formatTime } from "@/lib/time";
@@ -8,6 +10,7 @@ import { formatTime } from "@/lib/time";
 /**
  * 底部列：左「時間｜會議代碼」；中：麥克風、鏡頭、翻譯、掛斷；右：會議詳細資料。
  * 截圖裡其他按鈕（表情、舉手、分享畫面、聊天…）不在規格內，不做。
+ * 每個按鈕都有滑鼠提示文字（Tooltip，文字同按鈕名稱）。
  */
 export function ControlBar({
   code,
@@ -18,6 +21,8 @@ export function ControlBar({
   translationOn,
   translationPanelOpen,
   detailsOpen,
+  translationButtonRef,
+  detailsButtonRef,
   onToggleMic,
   onToggleCam,
   onToggleTranslation,
@@ -33,6 +38,9 @@ export function ControlBar({
   translationOn: boolean;
   translationPanelOpen: boolean;
   detailsOpen: boolean;
+  /** 面板關閉（Esc 或關閉鈕）時焦點回到打開它的按鈕。 */
+  translationButtonRef?: Ref<HTMLButtonElement>;
+  detailsButtonRef?: Ref<HTMLButtonElement>;
   onToggleMic: () => void;
   onToggleCam: () => void;
   onToggleTranslation: () => void;
@@ -65,36 +73,40 @@ export function ControlBar({
           onClick={onToggleCam}
         />
         <ControlButton
+          ref={translationButtonRef}
           label={strings.room.translation}
           icon="translate"
           variant={translationOn ? "active" : "default"}
           expanded={translationPanelOpen}
           onClick={onToggleTranslation}
         />
-        <button
-          type="button"
-          aria-label={strings.room.leave}
-          title={strings.room.leave}
-          onClick={onLeave}
-          className="state-layer focus-ring grid h-12 w-[72px] place-items-center rounded-full bg-hangup text-white"
-        >
-          <Icon name="call_end" filled />
-        </button>
+        <Tooltip label={strings.room.leave}>
+          <button
+            type="button"
+            aria-label={strings.room.leave}
+            onClick={onLeave}
+            className="state-layer focus-ring grid h-12 w-[72px] place-items-center rounded-full bg-hangup text-white"
+          >
+            <Icon name="call_end" filled />
+          </button>
+        </Tooltip>
       </div>
 
       <div className="flex justify-end">
-        <button
-          type="button"
-          aria-label={strings.room.details}
-          title={strings.room.details}
-          aria-expanded={detailsOpen}
-          onClick={onToggleDetails}
-          className={`state-layer focus-ring grid size-12 place-items-center rounded-full ${
-            detailsOpen ? "text-active" : "text-on-dark"
-          }`}
-        >
-          <Icon name="info" filled={detailsOpen} />
-        </button>
+        <Tooltip label={strings.room.details} align="end">
+          <button
+            ref={detailsButtonRef}
+            type="button"
+            aria-label={strings.room.details}
+            aria-expanded={detailsOpen}
+            onClick={onToggleDetails}
+            className={`state-layer focus-ring grid size-12 place-items-center rounded-full ${
+              detailsOpen ? "text-active" : "text-on-dark"
+            }`}
+          >
+            <Icon name="info" filled={detailsOpen} />
+          </button>
+        </Tooltip>
       </div>
     </footer>
   );
@@ -110,6 +122,7 @@ const VARIANTS = {
 } as const;
 
 function ControlButton({
+  ref,
   label,
   icon,
   variant,
@@ -117,6 +130,7 @@ function ControlButton({
   pending = false,
   onClick,
 }: {
+  ref?: Ref<HTMLButtonElement>;
   label: string;
   icon: IconName;
   variant: keyof typeof VARIANTS;
@@ -125,17 +139,19 @@ function ControlButton({
   onClick: () => void;
 }) {
   return (
-    <button
-      type="button"
-      aria-label={label}
-      title={label}
-      aria-expanded={expanded}
-      aria-busy={pending || undefined}
-      data-variant={variant}
-      onClick={pending ? undefined : onClick}
-      className={`state-layer focus-ring grid h-12 place-items-center transition-[width,border-radius,background-color] duration-200 aria-busy:cursor-progress ${VARIANTS[variant]}`}
-    >
-      <Icon name={icon} />
-    </button>
+    <Tooltip label={label}>
+      <button
+        ref={ref}
+        type="button"
+        aria-label={label}
+        aria-expanded={expanded}
+        aria-busy={pending || undefined}
+        data-variant={variant}
+        onClick={pending ? undefined : onClick}
+        className={`state-layer focus-ring grid h-12 place-items-center transition-[width,border-radius,background-color] duration-200 aria-busy:cursor-progress ${VARIANTS[variant]}`}
+      >
+        <Icon name={icon} />
+      </button>
+    </Tooltip>
   );
 }

@@ -12,7 +12,12 @@
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:web": "vitest run && next build && node scripts/check-secrets.mjs && playwright test",
+    "test:agent": "cd translator && uv run ruff check && uv run ruff format --check && uv run pytest",
+    "test:long": "playwright test --config playwright.long.config.ts",
+    "test:bad-key": "playwright test --config playwright.bad-key.config.ts",
+    "check:secrets": "node scripts/check-secrets.mjs"
   },
   "dependencies": {
     "@livekit/components-react": "^2.9.21",

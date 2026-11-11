@@ -53,8 +53,10 @@ lang 同時代表「我要聽的語言」與「我平常說的語言」；講者
 - `translationConfig.echoTargetLanguage = true`：講者臨時改說聽者的語言時，AI 會照念一次，聽者不會聽到空白。
 - 原文語言 Z＝Live Translate 輸入轉錄偵測到的語言；沒有時名字列只顯示名字。
 - 備援：該翻譯的講者在說話、但 5 秒內沒有對應的 tx 音軌，或 Agent 不在房間 → 改播原聲，格子顯示「無法翻譯」；tx 音軌出現後自動切回。
+- Gemini 出錯（金鑰錯誤、沒權限、模型不存在、額度用完 429，或連線中斷超過 5 秒）時，Agent 撤下那組 tx 音軌並在 log 記下原因，聽者照上一條備援改播原聲；連線恢復或金鑰改好後重新發布 tx，聽者自動切回（階段 5）。
+- 翻譯 Agent 意外離開會議（程式重啟、跑 Agent 的電腦斷網太久）時，網站發現 Agent 不在房間約 10 秒，就請伺服器把它派回來（`POST /api/translator`，只給會議中的人用）；這段時間照備援規則播原聲並顯示「無法翻譯」（階段 5，2026-11-11 與使用者確認）。
 - 正在播某講者的 AI 譯音時，他的格子右上顯示「翻譯自Z」（不知道 Z 時顯示「翻譯中」），對應影片的 Translating from English。（階段 4 起 Z＝輸入轉錄偵測到的語言（講者最近一次偵測結果）；講者還沒開口、還沒偵測到時顯示「翻譯中」。階段 3 曾暫時用講者自己選的 lang。）
-- 每場最多 8 人（沿用範例）。
+- 每場最多 8 人（沿用範例）。LiveKit 的房間上限實測沒有作用，階段 5 起由 token API 先查房間裡的人數（不算翻譯 Agent），滿了就不發 token，會前預覽顯示「這場會議已滿」。
 - 已知限制（官方文件）：譯音的聲音可能不穩，例如長時間停頓後聲音改變、性別判錯、多人快速對話時只用一種聲音。
 
 ## 支援語言（第一版）
@@ -81,7 +83,7 @@ lang 值＝Live Translate 的 BCP-47 代碼；前端與 Agent 兩邊清單必須
 ## 技術架構
 - 前端：Next.js 16（App Router）、React 19、TypeScript；新介面用 Tailwind CSS 4；`livekit-client`、`@livekit/components-react`（用 hooks，自己做介面）、`livekit-server-sdk`（token 與 Agent 派送）。Node.js 26 LTS；pnpm（照範例）。
 - 翻譯 Agent（`translator/`）：Python 3.11+、uv、livekit-agents（照範例版本）；以 v1beta BidiGenerateContent WebSocket 連 Gemini（照範例）；模型代碼由 `GEMINI_MODEL` 設定，預設 `gemini-3.5-live-translate-preview`。
-- 音訊：講者聲音 16kHz PCM 進、24kHz 譯音出，發布成 `tx:<講者 identity>:<lang>` 音軌；字幕走 `lk.translation` 文字串流（attributes：`target_lang`、`source_identity`、`final`（一句話結束：句尾的句號／問號／驚嘆號，或講者停頓）、`source_lang`（階段 4，偵測到的原文語言））。
+- 音訊：講者聲音 16kHz PCM 進、24kHz 譯音出，發布成 `tx:<講者 identity>:<lang>` 音軌；講者有聲音時才把音訊送給 Gemini（開頭多送一小段、說完再多送約 2 秒後通知 Gemini 這段結束），安靜時不送，省額度與費用（階段 5，2026-11-11 與使用者確認：長測 6 組同時翻譯會碰到免費額度的每分鐘上限）；字幕走 `lk.translation` 文字串流（attributes：`target_lang`、`source_identity`、`final`（一句話結束：句尾的句號／問號／驚嘆號，或講者停頓）、`source_lang`（階段 4，偵測到的原文語言））。
 - 部署：網站放 Vercel（Hobby 免費方案）；Agent 放 LiveKit Cloud Agents（`lk agent create` / `lk agent deploy`）。
 - 瀏覽器：翻譯在雲端進行，桌機與手機的主流瀏覽器都能聽到譯音。
 
@@ -90,13 +92,14 @@ lang 值＝Live Translate 的 BCP-47 代碼；前端與 Agent 兩邊清單必須
 說話的人麥克風 → LiveKit（原聲音軌）→ 翻譯 Agent ⇄ Gemini 3.5 Live Translate
 翻譯 Agent → LiveKit：tx:<講者>:<語言> 音軌＋ lk.translation 字幕
 聽的人：依語言規則訂閱原聲或 tx 音軌；字幕只顯示 target_lang＝自己語言的部分
-網站（Vercel）只發 token（含派送 Agent），不經手聲音；Gemini 金鑰只在 Agent
+網站（Vercel）只發 token（含派送 Agent）與叫回 Agent（/api/translator），不經手聲音；Gemini 金鑰只在 Agent
 ```
 
 ### LiveKit 約定
 - 房間名稱＝會議代碼；identity＝隨機 UUID；name＝使用者輸入的名字。
 - participant attributes：`lang`（沿用範例）。
 - token 權限：發布影音、訂閱、更新自己的 attributes；有效時間沿用範例（4 小時）；token 內派送翻譯 Agent（照範例的 RoomAgentDispatch）。
+- 階段 5：Agent 不在房間時由網頁請 `POST /api/translator` 重新派送（帶自己的 token）；翻譯 Agent 的 participant attribute 多一個 `yiqi.translator=1`（重複 Agent 檢查用）；token API 先查人數，滿 8 人回 409。
 
 ### 環境變數
 ```
@@ -112,20 +115,25 @@ LIVEKIT_API_SECRET=
 GEMINI_API_KEY=
 # GEMINI_MODEL=gemini-3.5-live-translate-preview（可省略）
 ```
+階段 5 起，Agent 每 2 秒重讀一次 `translator/.env.local` 的 `GEMINI_API_KEY`／`GEMINI_MODEL`，改了就用新設定重新連 Gemini（不用重開 Agent）；部署到 LiveKit Cloud 時沒有這個檔，改用 secrets（環境變數）。
 
 ### 常用指令
 在專案根目錄執行（階段 0 實測確認，2026-11-10）：
 
-| 用途 | 指令 | 最近結果（階段 4，2026-11-10） |
+| 用途 | 指令 | 最近結果（階段 5，2026-11-11） |
 |---|---|---|
-| 安裝兩邊套件、建立 .env.local 範本 | `pnpm run setup`（已有的 .env.local 不會被覆蓋） | 正常（階段 0） |
+| 安裝兩邊套件、建立 .env.local 範本 | `pnpm run setup`（已有的 .env.local 不會被覆蓋） | 正常（階段 0）；livekit-client 的修正檔由 pnpm 自動套用（`pnpm-workspace.yaml`） |
 | 同時跑網站＋翻譯 Agent | `pnpm run dev`（http://localhost:3000；Code 分頁預覽用 `.claude/launch.json` 的 `dev`） | 正常 |
 | 只跑網站／只跑 Agent | `pnpm run dev:web`／`pnpm run dev:agent` | — |
+| **前端全部測試**（單元測試＋建置＋金鑰外洩檢查＋全部端對端測試） | `pnpm test:web` | 267 passed、建置通過、沒有外洩、14 passed（約 7 分鐘） |
+| **Agent 全部測試**（ruff check＋ruff format --check＋pytest） | `pnpm test:agent`（或 `cd translator && uv run pytest`） | 0 個錯誤、已排版、155 passed |
+| 前端單元測試（Vitest，只測 `src/**/*.test.ts` 的純函式） | `pnpm test` | 267 passed |
+| 端對端測試（Playwright＋本機 Chrome 假鏡頭／假麥克風，`tests/e2e`；連真的 LiveKit Cloud、本機 Agent 與 Gemini，網站沒在跑時自動 `pnpm run dev`） | `pnpm test:e2e` | 14 passed（約 7 分鐘） |
+| 金鑰外洩檢查（兩個 .env.local 的值＋常見格式；git 檔案、完整歷史、`.next/static`；要先 build） | `pnpm check:secrets` | 沒有找到（158 個檔案、11 個 commit、136 個前端檔案） |
+| 金鑰錯誤驗收（會暫時改動 `translator/.env.local`：備份→加一個字→還原並比對） | `pnpm test:bad-key` | 1 passed（30 秒） |
+| 30 分鐘長測（自己啟動網站＋Agent，先停掉 `pnpm run dev`；`LONG_TEST_MINUTES=5` 可試跑） | `pnpm test:long` | 第四次（2026-11-11）：記憶體通過；Gemini 免費額度造成 5 次改播原聲、說話時最久 17 秒沒有譯音（見 `docs/long-test-report.md`） |
 | 建置網站 | `pnpm run build` | 通過 |
-| 網站 lint | `pnpm run lint` | 0 個錯誤 |
-| 前端單元測試（Vitest，只測 `src/**/*.test.ts` 的純函式） | `pnpm test` | 238 passed |
-| 端對端測試（Playwright＋本機 Chrome 假鏡頭／假麥克風，`tests/e2e`；連真的 LiveKit Cloud、本機 Agent 與 Gemini，網站沒在跑時自動 `pnpm run dev`） | `pnpm test:e2e` | 6 passed（約 1.9 分鐘） |
-| Agent 單元測試 | `cd translator && uv run pytest` | 63 passed |
+| 網站 lint／型別 | `pnpm run lint`／`pnpm exec tsc --noEmit` | 0 個錯誤 |
 | Agent lint／排版 | `cd translator && uv run ruff check`／`uv run ruff format` | 0 個錯誤／已排版（全形標點那幾行用 `# noqa: RUF001`，見階段 4） |
 | 部署 Agent（階段 6） | `cd translator && lk agent create --secrets-file .env.local .`（第一次），之後 `lk agent deploy` | 尚未執行 |
 
@@ -169,7 +177,7 @@ GEMINI_API_KEY=
 
 ### 範例來源與比對
 - 上游 livekit-examples/gemini-live-translate commit 4fe4eac（2026-10-22）。第一個 commit（de69b2e，`stage 0: import official example`）是未修改的上游程式碼，`git diff de69b2e -- src translator` 可看我們改了什麼。
-- 根目錄 AGENTS.md（範例附的 Next.js 規則）：Next.js 16 和舊版差很多，寫 Next.js 程式前先讀 `node_modules/next/dist/docs/` 的對應文件。
+- 根目錄 AGENTS.md（範例附的 Next.js 規則）：Next.js 16 和舊版差很多，寫 Next.js 程式前先讀 `node_modules/next/dist/docs/` 的對應文件。`next dev`（16.3.8）會自動改寫裡面 `nextjs-agent-rules` 的區塊（`node_modules/next/dist/server/lib/generate-agent-files.js`），階段 5 一併 commit，之後才不會一直出現沒 commit 的變更。
 - translator/AGENTS.md 與 translator/.claude/skills/livekit-agents/：LiveKit Agents 開發指引，建議用 `lk docs search`／`lk docs get-page` 查最新文件。
 
 ### 範例檔案結構
@@ -351,12 +359,77 @@ GEMINI_API_KEY=
   | `tests/e2e/translation.spec.ts`、`helpers.ts` | 字幕端對端測試 |
   | 刪除 `src/components/room/fakeData.ts`（＋test）、`example/CaptionsSidebar.tsx` | 假字幕與範例字幕側欄 |
 
+### 穩定性與細節（階段 5，2026-11-11）
+- **Gemini 連線管理（官方文件 2026-11-11 讀 aistudio.google.com 的 .md 版＋實測）**：
+  - 文件：一條連線約 10 分鐘會被重設，之前先送 `goAway { timeLeft }`；純音訊 session 沒開 `contextWindowCompression` 時 15 分鐘上限；`sessionResumption` 讓新連線接續同一個 session（handle 在 session 結束後 2 小時內有效）；Gemini API 的 `SessionResumptionConfig` 只有 `handle`（沒有 Vertex 的 transparent／lastConsumedClientMessageIndex），所以「不漏字」要自己做。
+  - 實測（暫存腳本直接連 Gemini，macOS `say` 中文語音，100 ms 一包；兩組各 17 分鐘，一組開壓縮一組不開）：
+    - 金鑰放 `x-goog-api-key` header 可以用（網址不用 `?key=`）。金鑰錯誤時 WebSocket 會先連上，再以 **1007「API key not valid. Please pass a valid API key.」** 關閉（setupComplete 前）。
+    - `sessionResumption: {}` 與 `contextWindowCompression: { slidingWindow: {} }`（也可帶 triggerTokens／targetTokens）都被 Live Translate 接受。`sessionResumptionUpdate { newHandle（36 字）, resumable: true }` 約每 1.3 秒一則；`usageMetadata` 每秒音訊約 25 個 token。
+    - **goAway 在連線第 540 秒（9 分鐘）到，`timeLeft: "50s"`**；不理它，伺服器在 50 秒後以 **1008「Connection aborted because the client failed to close the connection after receiving a GoAway signal once the session duration…」** 斷線。之後用 handle 重連，setup 約 0.5 秒。
+    - 兩組都跑滿 17 分鐘、**都沒有在 15 分鐘被切斷**（不開壓縮也一樣）；仍照文件開壓縮。
+    - 舊連線還開著時，用它的 handle 開新連線也可以（兩條都正常）→ 換線用「先接新的、再放舊的」。用不存在的 handle：1008「BidiGenerateContent session not found」。
+    - **譯音是不停的即時串流**：每 0.25 秒一則 `modelTurn`（250 ms、24 kHz）；沒人說話時（送靜音，或送 `audioStreamEnd` 後什麼都不送）是全 0 的靜音，照樣每 0.25 秒一則，閒置 4 分鐘連線也不會斷 → 8 秒沒訊息就當成斷線。新連線在收到第一包音訊之前什麼都不送。
+    - 送 `realtimeInput.audioStreamEnd` 後，模型把手上的話翻完，之後再送音訊也照常（閒置 4 分鐘後再說話照常翻譯）。有聲音的譯音實測（最後一句話之後 0.9 秒送 audioStreamEnd）：在 audioStreamEnd 後 1.6–2.0 秒結束＝最後一句話之後 2.4–2.9 秒；長句後停 2 秒再說短句時，兩段譯音中間先有 1.5 秒靜音。（之前記的「之後約 7.8 秒內還有譯音」應該是把靜音也算進去了。）重連後一次補送 3 秒暫存音訊，約 2.1 秒後開始出譯音（正常翻譯）。
+    - `usageMetadata` 只在送音訊時出現，每則都是 25＋25 token（是每段的用量，不是累計）；送 `audioStreamEnd` 後不送音訊的 60 秒內一則都沒有 → 不送音訊就不算用量（「沒聲音時不送」的依據）。33 秒音訊：輸入 800、輸出 800 token（每秒約 24＋24）。用 handle 接續（resume）後送 1 秒音訊，沒有出現額外的用量 → 換線、重連不會把之前的對話再算一次。
+    - 免費層的 Live Translate 額度沒有公開數字（官方 rate limits 頁只說預覽模型限制較嚴、各帳號的數字在 AI Studio 的 rate-limit 頁）；額度錯誤的關閉原因被 WebSocket 截在 123 字內，看不到是哪一項額度。
+    - **一條連線 120 秒沒收到任何音訊就被關**：1008「Session closed due to client inactivity.」（6 條沒送音訊的連線都在 120 秒被關）。只送 0.3 秒全 0 靜音也一樣在 120 秒被關（Gemini 對靜音完全不回應，0 則訊息）；**每 45 秒送 100 ms 靜音就不會被關**（2 條連線撐過 225 秒、由我們自己關掉）→ 計時是「多久沒收到音訊」。送過真的話之後閒置 4 分鐘也沒被關（Gemini 一直在送靜音）。
+    - 舊連線還開著時，用它的 handle 開的新連線照樣翻譯：輸入改送新連線後 3.6 秒就有譯音（舊連線 10 秒後才關）→ 換線時新連線不必等舊連線關掉。
+    - **長測中被額度錯誤關掉的連線，都是在那條連線開了約 5.0 分鐘時**（第四次長測 8 次，4.97–5.09 分鐘；不是每條都會、同一時間最多一條、多半是講者沒在說話的時候），15–46 秒後重連成功。用不送音訊的連線重現不了（120 秒就被 inactivity 關掉），確切是哪一項免費額度看不到。
+- **Agent 的新結構**（`translator/src/`）：
+  | 檔案 | 內容 |
+  |---|---|
+  | `gemini_link.py`（＋`tests/test_gemini_link.py`） | 一條 WebSocket：header 帶金鑰、送 setup、等 setupComplete（10 秒逾時）、送音訊／audioStreamEnd、把伺服器訊息解析成 `ServerEvent`；錯誤分類（auth／permission／quota／model／invalid_setup／policy＝「無法翻譯的錯誤」，network／server／timeout／closed／session_not_found 會重連）；`redact()` 遮掉金鑰 |
+  | `session.py`（＋`tests/test_session.py`） | 一組翻譯：連線管理、goAway 換線、斷線暫存、撤下／重新發布 tx、統計、字幕（captions.py） |
+  | `metrics.py`（＋`tests/test_metrics.py`） | 講者開口→第一段譯音的延遲、各種次數、行程記憶體（psutil）、`TRANSLATOR_METRICS_FILE` 的 JSON lines |
+  | `config.py`（＋`tests/test_config.py`） | `gemini_api_key()`／`gemini_model()` 每次重讀 `translator/.env.local`（檔案存在時以檔案為準，沒有檔案才用環境變數）、各項時間參數 |
+  | `router.py`、`agent.py` | 講者音軌重新訂閱時換給 session、每 2 秒看金鑰／模型有沒有改、重複 Agent 檢查、每 60 秒一行 agent status |
+  | `tests/conftest.py` | 測試一律不讀真的 `.env.local` |
+  - goAway：馬上用最新 handle 開新連線；講者停頓 0.6 秒（6 包安靜）時把音訊改送新連線（最晚在 timeLeft 前 2 秒），對舊連線送 audioStreamEnd，舊連線的譯音放完才關：最後一次**有聲音**的譯音之後 1.5 秒沒有新的，而且送給它的最後一句話已經過了 4.5 秒（`DRAIN_AFTER_SPEECH_SEC`，因為最後的譯音最晚在最後一句話之後 2.9 秒才到、前面還可能先靜音 1.5 秒），最多 8 秒、不超過伺服器切斷時間；譯音與字幕照順序先放舊的再放新的。tx 音軌全程不撤。
+  - 意外斷線：立刻用 handle 重連（0.5→1→2→3→5 秒，之後每 5 秒），期間暫存最近 5 秒音訊、接上後先補送；5 秒內接不回就撤下 tx（聽者照備援改播原聲），接回後重新發布。
+  - 無法翻譯的錯誤：撤下 tx、log 一行 ERROR（同一種錯誤之後只記 WARNING）、每 60 秒或金鑰／模型一改就重試。沒有金鑰也照常進房（同 auth 錯誤）。
+  - tx 音軌改成 Gemini setupComplete 之後才發布（e2e 實測：setup 後約 0.05 秒發布）。音訊 100 ms 一包（`rtc.AudioStream(frame_size_ms=100)`）。websockets ping 改 10／10 秒。
+  - Agent 參與者多一個 attribute `yiqi.translator=1`；房間裡有兩個翻譯 Agent 時，identity 較大的呼叫 `ctx.shutdown()` 離開（前端也只聽 identity 最小的）。
+  - 統計：每 60 秒一行 `agent status room=… sessions=… lk_reconnects=… rss_mb=… parent_rss_mb=… tasks=…` 和每組翻譯一行（state、published、links、go_aways、drops、fatal、latency_p50）；一組翻譯結束時印出總結。e2e 實測延遲（講者開口→第一段有聲音的譯音）約 3.2–3.7 秒（改成只看有聲音的譯音之後重測）。延遲只量「一段發言的開頭」（前面安靜 2.5 秒以上）：句子之間的停頓還在播上一句的譯音，量出來不準（5 分鐘試跑用 1 秒時 p95 到 15 秒）。
+  - `TRANSLATOR_METRICS_FILE`（長測用）的事件：status、latency、go_away、switch（at_pause）、drop／fatal（kind、code、Gemini 的原因 detail，已遮金鑰）、recovered、published／unpublished、lk_reconnecting／lk_reconnected、config_changed、session_closed。
+  - **免費額度實測**：長測 5 分鐘試跑（3 人、同時 6 組翻譯）在第 4 分鐘左右有 2 組收到 Gemini 的額度錯誤（分類為 quota），Agent 照設計撤下這 2 組譯音、60 秒後重試；之後單一連線測試正常（不是每日上限用完）。第一次 30 分鐘長測（同樣 6 組）有 5 次 **1011「You exceeded your current quota, please check your plan and billing details…」**（每次約 61 秒後重試才恢復，聽者這段時間聽原聲），另有 4 次 goAway 換線時新連線被拒、舊連線被伺服器切斷。原因：每組翻譯原本不論有沒有人說話都在送音訊（每秒約 25 個輸入＋25 個輸出 token，17 分鐘都不會變多），6 組約每分鐘 18,000 個 token，碰到免費層每分鐘的上限。處理：講者有聲音時才送（使用者同意，見決策紀錄）；額度錯誤改成 15 → 30 → 60 秒重試（`QUOTA_RETRY_SEC`）；換線開不了新連線時每 5 秒再試，剩不到 12 秒就在停頓時自己關掉舊連線（讓它翻完）再立刻重連（`switch_retry`、`switch mode=reconnect`）。
+  - **30 分鐘長測（2026-11-11，3 人 3 種語言、同時 6 組翻譯，共跑 4 次）**：
+    1. 全部聲音都送：額度錯誤 5 次（每次約 61 秒才恢復）、換線時新連線被拒而失敗 4 次、聽者端延遲越來越大（p50 到 7.3 秒）。
+    2. 改成有聲音才送：跑到第 8 分鐘時發現換線可能漏掉最後幾個字（見下方「換線」），停掉、修好再跑。
+    3. 「沒訊息＝斷線」誤判 19 次、額度錯誤 28 次（誤判造成的重連太頻繁）→ 修好 watchdog。
+    4. 報告在 `docs/long-test-report.md`：記憶體 +12 MB（通過）、聽者端延遲 p50 1.5–3.0 秒／p95 3.3–5.0 秒（不再越來越大）、13 次換線都在停頓時完成、送給 Gemini 的聲音只有 30–36%、LiveKit 0 次重連；但額度錯誤 14 次（8 次是連線開滿約 5 分鐘時被關）、改播原聲 5 次、說話時最久 17 秒沒有譯音 →「翻譯沒有長時間中斷」未通過，原因是 Gemini 免費額度。之後改的 keepalive（60 秒沒送音訊才會用到）在這個情境不會觸發。
+  - **沒聲音時不送**（`session.py` 的 `_pump_input`）：每 100 ms 一包算音量（RMS），≥ 250 就開始送（連同前 0.5 秒，避免吃掉第一個字），最後一包有聲音之後再送 2 秒，然後送 `audioStreamEnd`、停止送；斷線重連期間照舊暫存，接上後補送（講者在這期間說完了，補送完就送 `audioStreamEnd`）。換線時機（停頓 0.6 秒）照舊看每一包。統計：`gate_opens`（開始送的次數）、`audio_chunks_in`／`audio_chunks_sent`（`sent_ratio`＝送出比例）。
+  - **「沒訊息＝斷線」只從送音訊開始算**（`_serve`）：Gemini 在一條連線收到音訊之前完全不送訊息，所以 8 秒的判斷從「這條連線開始送音訊，或停了 8 秒以上又開始送」起算（`sending_since`）。原本從最後一則訊息起算：講者一開口，等了很久的連線（剛開好、剛換線、剛重連）馬上被當成斷線重連 —— 第二次 30 分鐘長測（2026-11-11）因此有 19 次假斷線，重連太頻繁又引來 28 次額度錯誤（每次聽者改聽原聲 15 秒到近 3 分鐘）。
+  - **安靜的講者也不能讓連線被關**：一條連線 60 秒沒送任何音訊，就送 100 ms 靜音（`GEMINI_KEEPALIVE_SEC`，統計 `keepalives`），避免 Gemini 120 秒的 inactivity 關閉；這不算「開始送音訊」（Gemini 不回應靜音，watchdog 不等它）。萬一還是被以 inactivity 關掉，當成一般斷線馬上重連、不撤下譯音（原本歸類成無法翻譯的錯誤，會撤下譯音 60 秒）。長測每個人每分鐘都說話，碰不到這個情況；是看實測後補上的。
+  - **譯音的靜音**：Gemini 安靜時仍每 0.25 秒送 250 ms 的全 0 靜音。連續超過 1 秒的靜音不播放（`OUTPUT_SILENCE_KEEP_MS`，統計 `silence_skipped`），句子中間的短停頓照播；換線時「舊連線放完了」改看最後一次**有聲音**的譯音。原本舊連線的靜音一直更新「最後收到譯音的時間」，每次換線都等滿 8 秒才關，新連線的譯音排在後面（照順序播、即時速度），延遲每換一次線就多幾秒、而且不會消失 —— 很可能就是第一次長測聽者端延遲越來越大的原因（p50 到 7.3 秒）。延遲統計也改成只看有聲音的譯音（以前把靜音也當成譯音，數字不準）。
+- **前端**：
+  - 重連：自訂 `reconnectPolicy`（`src/lib/reconnect.ts`）：0、0.3、1.2、2.7、4.8 秒，之後每 5 秒，斷線滿 3 分鐘才放棄（LiveKit 預設 10 次約 1 分鐘）。
+  - 「Wi-Fi 連著但沒網路」：`useWebRtcDown`（`src/components/room/useNetworkHealth.ts`）看每條遠端音軌 receiver／本地音軌 sender 的 `transport.iceTransport.state`，任何一條 disconnected／failed 持續 2 秒就顯示「連線中斷，正在重新連線…」。livekit-client 只在 PeerConnection failed（或信令 ping 逾時約 15 秒）才重連，ICE 的 disconnected 它不處理。真的「有 Wi-Fi 沒網路」沒有實測（e2e 用改寫 state＋statechange 事件模擬）。
+  - 分頁被凍結／隱藏：livekit-client 收到 `window` 的 `freeze`（或 `pagehide`）事件會自己 `disconnect()`，reason＝CLIENT_INITIATED（和自己掛斷一樣）。現在 MeetingClient 用 `leavingRef` 分辨是不是自己掛斷：不是就留在會議室、顯示「連線中斷，正在重新連線…」，分頁看得見、有網路時自動重新加入（新的 token／identity，麥克風鏡頭照離開前），失敗每 5 秒再試、3 分鐘還不行才到離開頁。實測 CDP `Page.setWebLifecycleState frozen` 25 秒不會觸發 livekit 的 freeze 處理，連線也沒斷（回來照常）；e2e 用 `window.dispatchEvent(new Event("freeze"))` 測自動重新加入。headless Chrome 的 `bringToFront` 不會改變 visibilityState，背景測試改寫 `document.visibilityState` 並發出 visibilitychange。
+  - 麥克風／鏡頭被拔掉：livekit-client 會在音軌 ended 時 `restartTrack({deviceId:"default"})`（成功發出 `Restarted`）；失敗就 `mute()`（發出 `Muted`）。`useDeviceRecovery` 依此提示「麥克風已中斷連線，改用「X」」或「找不到麥克風，接上後會自動開啟」（一直顯示），`MediaDevicesChanged` 時有裝置就 `setMicrophoneEnabled(true)` 並提示「麥克風已重新開啟（X）」；自己手動打開（Unmuted）就拿掉提示。裝置名稱去掉「Default - 」。
+  - 叫回 Agent：`useTranslatorRecovery`＋`src/lib/translatorRecovery.ts`：Agent 曾在、現在不見 10 秒（從沒看過 Agent 時 20 秒）＋每人隨機 0–3 秒後呼叫 `POST /api/translator`，Agent 還沒回來時 30 秒後再請求；重新連線中不請求。e2e 實測：Agent 被移出後約 12–13 秒派送成功、約 15 秒新 Agent 進房（`POST /api/translator 202`）。
+  - `POST /api/translator`（`src/app/api/translator/route.ts`）：JSON `{ room }`＋`Authorization: Bearer <自己的 LiveKit token>`；`TokenVerifier` 驗簽章、`video.room`＝這場、`roomJoin`、本人在房間（listParticipants）；Agent 已在 → 200 `{status:"present"}`；30 秒內派過 → 202 `pending`；否則 `AgentDispatchClient.createDispatch` → 202 `dispatched`。錯誤：401（沒有／無效 token）、403（別場或不在房間）、404（沒有這場）、400、413、405（GET）。LiveKit 的 `AgentDispatchState.createdAt` 單位是**奈秒**（實測）；`createRoom` 也會建立一個 agentName 空白的派送，所以只看 `gemini-translator` 的。
+  - token API：請求內容最多 2 KB（串流讀取，超過就停，413）；發 token 前 `listParticipants` 數人數（不算 kind＝4 的 Agent），8 人就回 409，前端顯示「這場會議已滿（最多 8 人）」；房間不存在或查不到時照常發。e2e：8 人在會議時第 9 人被擋，有人離開後就能進。
+  - 共用的伺服器程式放 `src/app/api/_lib/livekit.ts`（`_` 開頭的資料夾不會變成網址）。
+  - 房間有兩個翻譯 Agent 時路由只看 identity 最小的（`pickTranslatorAgent`），其他 Agent 的音軌不訂閱。
+  - 鍵盤：打開側邊面板時焦點移到面板（`<aside tabIndex=-1>`），Esc 關閉並把焦點還給打開它的按鈕（下拉選單開著時 Dropdown 先處理 Esc 並停止傳遞）。
+  - 滑鼠提示文字：`src/components/ui/Tooltip.tsx`（Material 3 plain tooltip：12px、圓角 4px；會議室淺色 `bg-on-dark`、淺色頁面深色 `bg-inverse`／`text-on-inverse`），滑鼠停 0.5 秒或鍵盤聚焦（:focus-visible）出現，移開、按下、Esc 消失；`aria-hidden`（按鈕已有 aria-label）。用在底部列 5 顆按鈕、面板關閉、準備就緒卡片的關閉／複製、會前預覽的麥克風／鏡頭圓鈕與 3 個裝置選單（顯示完整裝置名稱）；移除所有 `title`。
+  - 提示的位置：字幕區開著時放在字幕區上方（`RoomNotices aboveCaptions`），不蓋住最新的字幕。
+  - 除錯（只有 `?debug=1`）：`window.__yiqiDebug = { room }`（離開會議時刪掉），e2e 用來模擬完整重連（`room.simulateScenario("full-reconnect")`）、拔麥克風、改寫 ICE 狀態。
+- **Agent 當掉實測**（`kill -9` 某場會議的 Agent 工作行程）：LiveKit 約 20 秒後把它的參與者移出，並**自動把同一個 job 重新派送**（同一個 job id → 同一個 Agent identity；log「received job request」），新的行程約 1 秒後回到房間、照常翻譯。網頁的自動叫回這時不會觸發（Agent 只消失 1–2 秒）；它負責的是 Agent 正常離開或被移出（例如被管理 API 移出、斷網太久）的情況。這 20 秒內 tx 音軌還在但沒聲音（見已知問題）。
+- **LiveKit 安全實測**：一般參與者用 `stream_text(sender_identity="別人")` 送字幕時，收到的人看到的送出者仍是他本人（LiveKit 伺服器改寫；只有 Agent 能代講者送）→ 前端「送出者是 Agent 或就是講者本人」的檢查足以擋掉冒名字幕。
+- **livekit-client 2.19.0 的兩個記憶體洩漏（已用 pnpm patch 修好，`patches/livekit-client@2.19.0.patch`，登記在 `pnpm-workspace.yaml` 的 `patchedDependencies`）**：
+  1. `Room.cleanupRegistry`（FinalizationRegistry）登記的清除函式建在建構子的 scope 裡，那個 scope 也有 `this`，所以登記本身讓每個 Room 永遠不會被回收。改成直接登記 AbortController（registry 收到時呼叫 `abort()`）。
+  2. 信令 WebSocket 的 ReadableStream 在 socket 關閉時沒有結束，讀取迴圈的 `reader.read()` 永遠等待，連帶留住 SignalClient → RTCEngine → Room。改成 socket `close` 時 `controller.close()`。
+  - 2.23.0（2026-10-16 最新）改了 devicechange 的 listener，但 registry 的寫法還在，升級也要再確認。修之前每進出一次留下 1 個 AudioContext、1 個 WebSocket、4 個事件監聽；修之後 heap snapshot 只剩 React 上一次 render 的那一個 Room（不累積），事件監聽數 10 次都一樣。
+- **資源清理實測**（`tests/e2e/cleanup.spec.ts`，同一分頁進出 10 次，每次換語言、開關面板，強制 GC 三次再量）：RTCPeerConnection、使用中的鏡頭／麥克風、`<audio>`／`<video>` 每次都歸 0；DOM 節點 187 不變；事件監聽 636 不變；JS heap 11.4 → 13.2 MB（heap snapshot 比對：增加的是瀏覽器編譯的程式碼與樣式快取，不是留著的物件）。
+- **e2e 的模擬方式**：整台電腦斷網＝三個瀏覽器 `context.setOffline(true)`＋對 Agent 所有行程送 SIGSTOP 15 秒再 SIGCONT（`pauseAgentProcesses`，用 ps 找 `src/agent.py dev` 和子行程）；拔麥克風＝改寫 `navigator.mediaDevices.getUserMedia`／`enumerateDevices` 並對音軌發出 `ended`、接回＝還原後發出 `devicechange`；金鑰錯誤（`pnpm test:bad-key`）＝備份 `translator/.env.local`、在金鑰後面加一個字、測完從備份還原並比對 sha256。
+
 ### 範例和本規格的差異
-- 已處理：介面、字型、會前頁選語言、sessionStorage（階段 1、2）；語言清單換成 13 種 BCP-47 並和 translator/ 對齊、刪除 `languages.ts`、`GEMINI_MODEL` 讀環境變數、`echoTargetLanguage` 改 true、router 翻譯 lang＝none 的講者、路由 hook 照「語言規則」改寫並接到會議室（階段 3）；開 inputAudioTranscription、字幕加 `source_lang`、`final` 改成一句一段、字幕側欄換成新的字幕區（階段 4）。
-- 留給階段 5（範例原本的寫法）：Gemini 連線時間上限／GoAway、額度用完或金鑰錯誤時停止翻譯、每 10 ms 送一次音訊（見已知問題）。
+- 已處理：介面、字型、會前頁選語言、sessionStorage（階段 1、2）；語言清單換成 13 種 BCP-47 並和 translator/ 對齊、刪除 `languages.ts`、`GEMINI_MODEL` 讀環境變數、`echoTargetLanguage` 改 true、router 翻譯 lang＝none 的講者、路由 hook 照「語言規則」改寫並接到會議室（階段 3）；開 inputAudioTranscription、字幕加 `source_lang`、`final` 改成一句一段、字幕側欄換成新的字幕區（階段 4）；Gemini 換線（goAway／resumption／壓縮）、斷線暫存、額度用完或金鑰錯誤時撤下 tx、每 100 ms 送一包、金鑰改放 header、tx 在 setup 後才發布、Agent 自動叫回（階段 5）。
+- 範例原本的英文 README 搬到 `docs/example-README.md`（階段 6 部署要參考）；README.md 改成給非工程師的使用說明。
 
 ## 進度
-目前階段：5（尚未開始）
+目前階段：5（已完成，待使用者親自驗收；驗收 3 的長測受 Gemini 免費額度限制，見下表）
 
 | 階段 | 內容 | 狀態 | 完成日 | 備註 |
 |---|---|---|---|---|
@@ -365,7 +438,7 @@ GEMINI_API_KEY=
 | 2 | 接上真的視訊 | 完成 | 2026-11-10 | commit `stage 2: real video`；7 項驗收標準自動檢查通過（`pnpm test:e2e` 5 個端對端測試：兩人通話全流程含斷線重連、拒絕權限、token API、加入失敗；116 個前端單元測試）；範例頁面已刪除；使用者親自驗收通過（2026-11-10） |
 | 3 | 語言選擇與 AI 翻譯語音 | 完成 | 2026-11-10 | commit `stage 3: language and AI voice`；6 項驗收標準自動檢查通過（`pnpm test:e2e` 6 個端對端測試，含三人翻譯：B 只聽日文譯音、C 聽原聲、Agent 移出 5 秒內備援＋自動切回、A 改日文、重新整理記住語言；194 個前端、34 個 Agent 單元測試）；echo 實測通過；使用者親自驗收通過（2026-11-10） |
 | 4 | 翻譯字幕 | 完成 | 2026-11-10 | commit `stage 4: translated captions`；4 項驗收標準自動檢查通過（`pnpm test:e2e` 6 個端對端測試，三人翻譯測試加上字幕：B 看到「A（原文語言：中文）」＋日文字幕、逐步出現、一句一段、最多 3 段、自動捲動；C 沒有字幕區；B 改繁體中文沒有字幕、聽原聲；238 個前端、63 個 Agent 單元測試）；1280×800、1920×1080 截圖和 ref-08／ref-09 比對；使用者親自驗收通過（2026-11-10） |
-| 5 | 穩定性與細節 | 未開始 | | |
+| 5 | 穩定性與細節 | 完成 | 2026-11-11 | commit `stage 5: hardening`；計畫經使用者核准（Agent 自動叫回、可暫時改金鑰做自動驗證、長測 6 組翻譯），「沒聲音時不送」經使用者同意。驗收 1：e2e 整台斷網 15 秒（三人離線＋Agent 暫停）後提示重新連線、視訊／譯音／字幕自動恢復，通過；驗收 2：`pnpm test:bad-key` 通過（改聽原聲＋「無法翻譯」、改回後恢復，金鑰檔還原後和備份一樣）；驗收 3：30 分鐘長測記憶體通過（+12 MB），但「沒有長時間中斷」未通過——全部是 Gemini 免費額度（同時 6 組翻譯約每 5 分鐘一組暫停 15–46 秒、自動恢復），待使用者決定；驗收 4：`pnpm test:web`（267 單元＋建置＋沒有外洩＋14 e2e）、`pnpm test:agent`（155）全部通過，1280×800／1920×1080 截圖和參考圖比對過 |
 | 6 | 部署上線 | 未開始 | | |
 
 狀態：未開始／進行中／完成（完成時填日期與 commit）。
@@ -419,25 +492,47 @@ GEMINI_API_KEY=
 - 2026-11-10（階段 4）：只採用「送出者是 Agent，或送出者就是講者本人」的字幕（Agent 代講者送出時瀏覽器看到的送出者就是講者），避免有人用別人的名義送字幕；不是新功能。
 - 2026-11-10（階段 4）：字幕區在 lang≠原文時一直保留（還沒有字幕也一樣），視訊區不會隨字幕出現／消失而跳動；字幕頭像用名字當顏色種子，和視訊格子同色。
 - 2026-11-10（階段 4）：e2e 的字幕檢查放在階段 3 的三人翻譯測試裡（同一場會議、同一段中文語音），不另外開一場，少用 Gemini 額度與時間。
+- 2026-11-11（階段 5，計畫經使用者核准）：翻譯 Agent 意外離開會議時由網頁自動叫回（新增 `POST /api/translator`，只給會議中的人用）；Claude 可以暫時改動 `translator/.env.local` 的金鑰做自動驗證（備份、只加一個字、不顯示、測完還原並比對）；長測用 6 組翻譯（三人都說話、都聽翻譯）。
+- 2026-11-11（階段 5）：Gemini 換線用「先開新連線（帶最新 handle）、在講者停頓時把音訊改送過去、舊連線送 audioStreamEnd 後放完再關」：實測舊連線還開著時可以 resume，所以換線期間不用暫存音訊、也不會有空檔；譯音與字幕排隊照順序播，不重疊。沒有 goAway 的意外斷線才用「暫存 5 秒音訊、接上後補送」。
+- 2026-11-11（階段 5）：開 `contextWindowCompression`（slidingWindow 預設值）：文件說純音訊 session 沒開會在 15 分鐘結束；實測 Live Translate 17 分鐘都沒被切，但開了沒有壞處，照文件。
+- 2026-11-11（階段 5）：tx 音軌在 Gemini setupComplete 後才發布；斷線 5 秒還沒接回、或遇到無法翻譯的錯誤（金鑰錯誤、沒權限、模型不存在、額度用完）就撤下，讓前端照既有的「5 秒沒有 tx → 改播原聲＋無法翻譯」備援，不另外加通知前端的協定。無法翻譯的錯誤每 60 秒重試（每分鐘的額度會恢復），金鑰／模型改了立刻重試。
+- 2026-11-11（階段 5）：Agent 每 2 秒重讀 `translator/.env.local`（檔案存在時以檔案為準），改了金鑰或模型就讓每組翻譯重新連線：開發時改金鑰不用重開 Agent（dev 模式的熱重載只看 .py 檔，不會因為改 .env.local 重啟），驗收「改錯金鑰→改回」也能直接做。
+- 2026-11-11（階段 5）：Gemini 金鑰改放 `x-goog-api-key` header（實測可用），log 一律經過 `redact()`；不再出現在網址。
+- 2026-11-11（階段 5）：LiveKit 重連時間拉長到 3 分鐘；分頁被凍結時 livekit-client 自己斷線（CLIENT_INITIATED）改成留在會議室並在回到分頁時自動重新加入（以前會卡住）；另外看 WebRTC 的 ICE 狀態提早 2 秒顯示「正在重新連線」。這些都是錯誤狀態的提示（照階段 1、2 的原則，不算新功能）。
+- 2026-11-11（階段 5）：麥克風／鏡頭被拔掉時，依 livekit-client 的結果顯示提示，沒有裝置時在接回後自動重新開啟（使用者原本是開著的）；鏡頭和麥克風用同一套事件一起處理。
+- 2026-11-11（階段 5）：每場 8 人上限改在 token API 先查人數（LiveKit 的上限實測沒作用），滿了回 409、前端用既有的「這場會議已滿」提示。
+- 2026-11-11（階段 5）：滑鼠提示文字改用自製的 Meet 風格 tooltip（Material 3 plain tooltip），移除瀏覽器原生 title（避免同時出現兩個提示）；鍵盤 Esc 關閉側邊面板並把焦點還給按鈕。
+- 2026-11-11（階段 5）：livekit-client 2.19.0 的兩個記憶體洩漏用 `pnpm patch` 修（只改兩處、各幾行，`patches/livekit-client@2.19.0.patch`）；沒有升級 livekit-client（2.23.0 的寫法看起來還是會留住 Room，升級風險也比較大）。
+- 2026-11-11（階段 5）：測試指令整理成兩個：`pnpm test:web`（前端單元測試＋建置＋金鑰外洩檢查＋全部端對端測試）、`pnpm test:agent`（ruff＋pytest）；長測（`pnpm test:long`）與金鑰錯誤（`pnpm test:bad-key`，會動到金鑰檔）另外跑。
+- 2026-11-11（階段 5）：README 改成給非工程師的使用說明；範例原本的英文 README 搬到 `docs/example-README.md`。
+- 2026-11-11（階段 5，與使用者確認）：講者有聲音時才把音訊送給 Gemini（開頭多送 0.5 秒、說完多送 2 秒後送 `audioStreamEnd`），安靜時不送，不新增按鈕或設定。原因：第一次 30 分鐘長測 6 組翻譯碰到免費額度每分鐘上限（5 次 1011 額度錯誤、每次約 1 分鐘改播原聲）；實測不送音訊時 Gemini 不算用量、連線不會斷、再說話照常翻譯。
+- 2026-11-11（階段 5）：Gemini 譯音裡連續超過 1 秒的靜音不播放，換線時「舊連線翻完」改看最後一次有聲音的譯音：Live Translate 安靜時仍不停送靜音，照原本的寫法每次換線都會讓之後的譯音晚好幾秒、而且越換越晚。不是新功能（聽者聽到的內容不變，只是不再排隊）。
+- 2026-11-11（階段 5）：Gemini 額度錯誤改成 15 → 30 → 60 秒重試（每分鐘的額度通常很快恢復）；其他無法翻譯的錯誤照舊 60 秒。goAway 換線開不了新連線時每 5 秒再試，來不及就在停頓時自己關掉舊連線（讓它把聽到的翻完）再立刻重連，不讓伺服器切斷。
+- 2026-11-11（階段 5）：換線時舊連線至少留到「送給它的最後一句話之後 4.5 秒」、且有聲音的譯音停了 1.5 秒才關（最多 8 秒）：實測最後的譯音最晚在最後一句話之後 2.9 秒才到、前面可能先靜音 1.5 秒。
+- 2026-11-11（階段 5）：一條連線 60 秒沒送音訊就送 100 ms 靜音（keepalive），避免安靜的講者的翻譯連線被 Gemini 以 inactivity 關掉；實測過「連線後先送 0.3 秒靜音」無效才改用這個。
+- 2026-11-11（階段 5）：長測驗收 3 用第四次的報告。剩下的中斷全部是 Gemini 免費額度（多半是連線開滿約 5 分鐘時被關），程式照備援規則改播原聲並自動恢復；要完全沒有中斷需要付費層或同時翻譯的組數少一些，交給使用者決定（沒有改測試標準）。
 
 ## 已知問題
-- 翻譯 Agent 離開房間後（被移出、程式重啟），這場會議不會自己找回 Agent（token 的派送只在房間建立時生效）：要等大家都離開、房間關閉後重新開始，或用 `lk dispatch create --room <代碼> --agent-name gemini-translator` 派回 → 階段 5 評估要不要自動補派送。
-- tx 音軌在 Gemini 連線出錯時仍然存在（範例先發布音軌再連 Gemini，失敗就退避重試），這時聽者聽到的是沒聲音、不會走備援 → 階段 5「額度用完或金鑰錯誤時停止該組翻譯」處理。
-- Agent 程式當掉（不是正常結束）時，LiveKit 可能還會保留它一段時間，tx 音軌還在但沒聲音，備援要等伺服器把它移除才會啟動（沒有實測時間）→ 階段 5。
-- 範例每 10 ms 就送一則音訊給 Gemini（每條翻譯每秒 100 則 WebSocket 訊息），官方建議每次送 100 ms → 階段 5 評估。
+- 翻譯 Agent 程式當掉（不是正常結束）時，LiveKit 約 20 秒後才把它移出並自動重新派送同一個工作（實測，見「已確認的細節」階段 5）；這 20 秒內 tx 音軌還在但沒聲音、不會走備援（聽者聽不到譯音）。
+- **Gemini 免費額度下同時 6 組翻譯會有短暫中斷**：第四次 30 分鐘長測額度錯誤 14 次，其中 8 次是某條連線開滿約 5 分鐘時被 Gemini 關掉；每次那一組翻譯的聽者改聽原聲＋「無法翻譯」15–46 秒後自動恢復，說話時最久 17 秒沒有譯音（驗收標準 < 10 秒，未通過）。換線時新連線也常被拒（30 次，Agent 每 5 秒再試，13 次換線都完成）。看不到是哪一項額度；付費層（或同時翻譯的組數少一些）應該能避免，但還沒有實測。
+- Gemini 金鑰錯誤或額度用完時，聽者要等講者說話 5 秒才改播原聲（照備援規則，tx 音軌已撤下）；金鑰改回後，Agent 最多約 2 秒發現、再接上 Gemini 才恢復；額度錯誤 15 秒後重試（還是不行再 30、60 秒）。額度用完在第一次長測實際遇到過（1011「You exceeded your current quota…」，分類為 quota）；免費層的每分鐘上限沒有公開的確切數字，很多人同時說話時仍可能遇到。
+- 講者有聲音時才送給 Gemini：聲音很小（每 0.1 秒的音量 RMS 低於 250，約 -42 dBFS）時不會送，聽者那幾秒聽不到（tx 音軌還在，不會走備援）。瀏覽器麥克風預設開自動增益，一般說話遠高於門檻；e2e 與長測用的是 macOS 合成語音，真人麥克風的情況在使用者親自驗收時確認。
+- Gemini 在安靜時仍不停送回靜音（每組翻譯每秒約 64 KB 下載），Agent 收下後略過（Live Translate 的行為，沒辦法關掉）。
+- 「Wi-Fi 連著但沒網路」改看 WebRTC 的 ICE 狀態（約 2 秒）；真的斷網時 Chrome 要幾秒才把 ICE 標成 disconnected，這段時間沒有實測（e2e 用改寫狀態模擬）。
+- 手機瀏覽器切到背景的實際行為（iOS Safari 會暫停整個頁面）沒有在實機測過；e2e 只模擬 visibilitychange、CDP 凍結 25 秒、以及 livekit-client 收到 freeze 事件後自己斷線（會自動重新加入）。階段 6 用手機實測。
+- 每場 8 人的檢查在 token API：兩個人在第 8 個名額同時加入時，可能都拿到 token（多 1 人）；LiveKit 本身的上限沒有作用。
+- livekit-client 2.19.0 有修正檔（`patches/livekit-client@2.19.0.patch`，兩個記憶體洩漏）：升級 livekit-client 時 pnpm 會提醒修正檔對不上版本，要確認新版有沒有修好、再決定刪掉或重做修正檔。
+- 同一分頁進出會議時 JS heap 會慢慢多一點（10 次約 +1.8 MB），heap snapshot 顯示是瀏覽器編譯的程式碼與樣式快取，不是留著的會議物件；重新整理頁面就歸零。
+- 翻譯 Agent 每 60 秒為每場會議記一行狀態（另每組翻譯一行），開發時 log 比較多；每場會議的 Agent 也每 2 秒讀一次 `translator/.env.local`（很小，沒有影響）。
+- `pnpm test:web` 約 10 分鐘，會連真的 LiveKit Cloud、本機 Agent 與 Gemini（翻譯測試共用到約 10 分鐘的 Gemini 翻譯），每跑一次用掉一些免費額度；`pnpm test:long` 要先停掉正在跑的 `pnpm run dev`（它自己啟動網站與 Agent）。
 - 會議剛開始、翻譯 Agent 還沒進房的 2–5 秒內就加入並選了語言的人，會短暫看到「無法翻譯」並聽原聲（符合規則：Agent 不在房間），Agent 的 tx 出現後自動切回。
 - 同一個 Chrome 設定檔的視窗共用 localStorage（記住的名字與語言）；三人測試請用一般視窗、無痕視窗、訪客視窗各一個。
 - 字幕一句一段靠 Gemini 的標點與講者停頓：Gemini 有時把好幾句用「、」連成一句、講者又一直沒停頓時，一段會很長（字幕區照樣捲到最新的字）；英文縮寫的句點（例如 `Mr. Smith`）會被當成句尾，換成新的一段（只影響分段，不影響內容）。
 - 原文語言偵測可能不準（官方已知限制：重口音、相近語言、快速換語言）；講者剛換語言的那一兩個片段可能還標著前一種語言（輸入轉錄和譯文不保證順序）。名字列用每段第一個偵測結果，下一句就會更正。
 - 我換語言後，「翻譯自Z」會先顯示「翻譯中」，等講者再開口、有新字幕才顯示語言。
 - （照規則，不是錯誤）我加入或換語言之前說過的話不會補上字幕：字幕從我開始聽那位講者的 AI 譯音才出現，換語言時舊字幕清空。
-- LiveKit 伺服器是不是只讓 Agent 用別人的名義送資料（一般參與者的送出者會不會被改回他自己）沒有實測；前端已經擋掉「送出者既不是 Agent、也不是講者」的字幕，階段 5 安全檢查時再確認。
 - 開 echo（`echoTargetLanguage: true`）時，講者說的已經是目標語言的部分，背景噪音可能讓譯音有雜音（官方已知限制）。
-- 每場最多 8 人的上限（token 的 RoomConfiguration，沿用範例）在 LiveKit Cloud 實測沒有擋人（見「已確認的細節」階段 2），「這場會議已滿」的提示也還沒真的出現過 → 階段 5 安全／穩定性檢查時確認，必要時在 token API 先查房間人數。
-- 網路「看起來連著但其實不通」（例如 Wi-Fi 有連上但沒有網路）時，瀏覽器不會發出 offline 事件，要等 LiveKit 約 15 秒後才顯示「正在重新連線」→ 階段 5 處理網路中斷時再改善。
 - 會前預覽沒有麥克風音量指示（規格沒有），要確認麥克風有沒有收到聲音，請進會議後由另一個視窗聽。
 - Code 分頁的預覽窗格不允許使用鏡頭／麥克風，在那裡只會看到「無法使用鏡頭和麥克風」的說明；親自測試請用自己的 Chrome。
-- `pnpm test:e2e` 會連真的 LiveKit Cloud 並派送本機 Agent，每跑一次約用掉幾分鐘的免費參與者分鐘數；翻譯＋字幕測試另外用到約 1.5 分鐘的 Gemini 翻譯（免費額度）。
 - 圖示字型從 Google Fonts 載入：網路很慢時，圖示會先空白一下（最多約 3 秒）才出現。
-- Agent 把 Gemini 金鑰放在 WebSocket 網址的 `?key=`；萬一錯誤訊息帶出網址，金鑰可能出現在 log（工作規則 4）。階段 5 安全檢查時確認，必要時改用 header 傳金鑰。
 - `pnpm install` 會提示「Ignored build scripts: unrs-resolver」（pnpm 10 預設擋套件的安裝腳本），目前 lint 與 build 不受影響。

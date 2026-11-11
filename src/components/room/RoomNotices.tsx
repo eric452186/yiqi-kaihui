@@ -13,11 +13,20 @@ export interface RoomNotice {
   action?: { label: string; onClick: () => void };
 }
 
-export function RoomNotices({ notices }: { notices: readonly RoomNotice[] }) {
+export function RoomNotices({
+  notices,
+  aboveCaptions = false,
+}: {
+  notices: readonly RoomNotice[];
+  /** 字幕區開著時，提示放在字幕區上方（不要蓋住最新的字幕）；高度同 CaptionsArea。 */
+  aboveCaptions?: boolean;
+}) {
   return (
     <div
       aria-live="polite"
-      className="pointer-events-none absolute inset-x-0 bottom-24 z-30 flex flex-col items-center gap-2 px-4"
+      className={`pointer-events-none absolute inset-x-0 z-30 flex flex-col items-center gap-2 px-4 ${
+        aboveCaptions ? "bottom-[calc(5rem+clamp(10rem,26vh,18rem)+0.5rem)]" : "bottom-24"
+      }`}
     >
       {notices.map((notice) => (
         <div

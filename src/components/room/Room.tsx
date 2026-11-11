@@ -9,8 +9,9 @@ import {
   useRoomContext,
   useTrackToggle,
 } from "@livekit/components-react";
-import { ConnectionState, RoomEvent, Track } from "livekit-client";
+import { ConnectionState, RoomEvent, Track, type Room as LiveKitRoom } from "livekit-client";
 import { NATIVE_LANG } from "@/lib/config";
+import { deviceNoticeText, type DeviceKind } from "@/lib/deviceRecovery";
 import { useDebugMode, useOnlineStatus } from "@/lib/hooks";
 import { translationChipFor, type TranslationChipState } from "@/lib/listening";
 import { classifyMediaError, type MediaKind } from "@/lib/mediaErrors";
@@ -25,9 +26,12 @@ import { SelfView } from "./ParticipantTile";
 import { ReadyCard } from "./ReadyCard";
 import { RoomNotices, type RoomNotice } from "./RoomNotices";
 import { TranslationPanel } from "./TranslationPanel";
+import { useDeviceRecovery, type DeviceRecoveryEvent } from "./useDeviceRecovery";
 import { useLangAttribute } from "./useLangAttribute";
+import { useWebRtcDown } from "./useNetworkHealth";
 import { useTranslatedCaptions } from "./useTranslatedCaptions";
 import { useTranslationRouting } from "./useTranslationRouting";
+import { useTranslatorRecovery } from "./useTranslatorRecovery";
 import { VideoGrid } from "./VideoGrid";
 
 type Panel = "translation" | "details" | null;
@@ -44,6 +48,8 @@ const DEVICE_NOTICE_MS = 8000;
  *   MeetingClient，只播訂閱的聲音）；講者格子顯示「翻譯自Z」或「無法翻譯」；?debug=1 顯示除錯面板。
  * - 階段 4：選了語言時底部是真的翻譯字幕（useTranslatedCaptions，只跟著 AI 譯音出現）；
  *   「翻譯自Z」的 Z 改用 Live Translate 偵測到的原文語言。
+ * - 階段 5：斷線／網路中斷／分頁被凍結時「連線中斷，正在重新連線…」，恢復後「已重新連線」；
+ *   麥克風／鏡頭被拔掉的提示與自動恢復；翻譯 Agent 不見時自動叫回；Esc 關閉面板。
  */
 export function Room({
   code,
@@ -51,8 +57,12 @@ export function Room({
   initialMicOn,
   initialCamOn,
   readyCardOpen,
+  interrupted = false,
+  rejoined = false,
   onCloseReadyCard,
   onLeave,
+  onMediaChange,
+  onRequestTranslator,
 }: {
   code: string;
   meetingUrl: string;
@@ -60,8 +70,16 @@ export function Room({
   initialMicOn: boolean;
   initialCamOn: boolean;
   readyCardOpen: boolean;
+  /** 瀏覽器在分頁被凍結時斷了線，正在重新加入（MeetingClient）。 */
+  interrupted?: boolean;
+  /** 這是重新加入後的會議室：先顯示「已重新連線」。 */
+  rejoined?: boolean;
   onCloseReadyCard: () => void;
   onLeave: (media: { micOn: boolean; camOn: boolean }) => void;
+  /** 麥克風／鏡頭開關改變（連線中才回報；重新加入時沿用）。 */
+  onMediaChange?: (media: { micOn: boolean; camOn: boolean }) => void;
+  /** 請伺服器把翻譯 Agent 叫回這場會議。 */
+  onRequestTranslator?: () => Promise<void>;
 }) {
   const room = useRoomContext();
   const { localParticipant } = useLocalParticipant();
@@ -94,26 +112,63 @@ export function Room({
   const [panel, setPanel] = useState<Panel>(null);
   const translationOn = lang !== NATIVE_LANG;
 
-  // ── 麥克風、鏡頭（LiveKit 的 useTrackToggle：進房時依會前預覽的選擇開啟）──
-  const [deviceNotice, setDeviceNotice] = useState<RoomNotice | null>(null);
-  const deviceNoticeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(deviceNoticeTimer.current), []);
-
-  const showDeviceError = useCallback((kind: MediaKind, error: Error) => {
-    const denied = classifyMediaError(error) === "denied";
-    const text =
-      kind === "audio"
-        ? denied
-          ? strings.notice.micDenied
-          : strings.notice.micFailed
-        : denied
-          ? strings.notice.cameraDenied
-          : strings.notice.cameraFailed;
-    setDeviceNotice({ id: `device-${kind}`, text });
-    clearTimeout(deviceNoticeTimer.current);
-    deviceNoticeTimer.current = setTimeout(() => setDeviceNotice(null), DEVICE_NOTICE_MS);
+  // ── 裝置提示（打不開、被拔掉、改用別的裝置、接回來後重新開啟）：每種裝置一則 ──
+  const [deviceNotices, setDeviceNotices] = useState<Partial<Record<MediaKind, RoomNotice>>>({});
+  const deviceNoticeTimers = useRef<Partial<Record<MediaKind, ReturnType<typeof setTimeout>>>>({});
+  useEffect(() => {
+    const timers = deviceNoticeTimers.current;
+    return () => {
+      for (const timer of Object.values(timers)) clearTimeout(timer);
+    };
   }, []);
 
+  /** 顯示一則裝置提示；durationMs＝null 時一直顯示到被取代或清掉。 */
+  const showDeviceNotice = useCallback((kind: MediaKind, text: string | null, durationMs: number | null) => {
+    clearTimeout(deviceNoticeTimers.current[kind]);
+    setDeviceNotices((current) => ({
+      ...current,
+      [kind]: text === null ? undefined : { id: `device-${kind}`, text },
+    }));
+    if (text !== null && durationMs !== null) {
+      deviceNoticeTimers.current[kind] = setTimeout(
+        () => setDeviceNotices((current) => ({ ...current, [kind]: undefined })),
+        durationMs,
+      );
+    }
+  }, []);
+
+  const showDeviceError = useCallback(
+    (kind: MediaKind, error: Error) => {
+      const denied = classifyMediaError(error) === "denied";
+      const text =
+        kind === "audio"
+          ? denied
+            ? strings.notice.micDenied
+            : strings.notice.micFailed
+          : denied
+            ? strings.notice.cameraDenied
+            : strings.notice.cameraFailed;
+      showDeviceNotice(kind, text, DEVICE_NOTICE_MS);
+    },
+    [showDeviceNotice],
+  );
+
+  const onDeviceRecovery = useCallback(
+    (event: DeviceRecoveryEvent) => {
+      const kind: DeviceKind = event.kind;
+      if (event.type === "cleared") showDeviceNotice(kind, null, null);
+      else
+        showDeviceNotice(
+          kind,
+          deviceNoticeText(kind, event.type, event.deviceLabel),
+          event.type === "missing" ? null : DEVICE_NOTICE_MS,
+        );
+    },
+    [showDeviceNotice],
+  );
+  useDeviceRecovery(room, onDeviceRecovery);
+
+  // ── 麥克風、鏡頭（LiveKit 的 useTrackToggle：進房時依會前預覽的選擇開啟）──
   const mic = useTrackToggle({
     source: Track.Source.Microphone,
     initialState: initialMicOn,
@@ -125,18 +180,22 @@ export function Room({
     onDeviceError: (error) => showDeviceError("video", error),
   });
 
-  // ── 斷線重連的提示：LiveKit 正在重新連線，或瀏覽器回報網路斷了（LiveKit 約 15 秒後才會發現）──
+  // ── 斷線重連的提示：LiveKit 正在重新連線、瀏覽器回報網路斷了、WebRTC 連線持續斷線，
+  //    或分頁被凍結後正在重新加入（LiveKit 自己要約 15 秒才會發現網路斷了）──
   const connectionState = useConnectionState(room);
   const online = useOnlineStatus();
-  const reconnecting =
-    !online ||
+  const webRtcDown = useWebRtcDown(room);
+  const livekitReconnecting =
     connectionState === ConnectionState.Reconnecting ||
     connectionState === ConnectionState.SignalReconnecting;
-  const [justReconnected, setJustReconnected] = useState(false);
+  const reconnecting = interrupted || !online || livekitReconnecting || webRtcDown;
+  const connected = connectionState === ConnectionState.Connected && !interrupted;
+  const [justReconnected, setJustReconnected] = useState(rejoined);
 
   useEffect(() => {
     let previous = room.state;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    if (rejoined) timer = setTimeout(() => setJustReconnected(false), RECONNECTED_NOTICE_MS);
     const onStateChanged = (state: ConnectionState) => {
       const wasReconnecting =
         previous === ConnectionState.Reconnecting ||
@@ -155,7 +214,21 @@ export function Room({
       room.off(RoomEvent.ConnectionStateChanged, onStateChanged);
       clearTimeout(timer);
     };
-  }, [room]);
+  }, [room, rejoined]);
+
+  // 重新加入時沿用離開前的麥克風／鏡頭狀態（斷線中的狀態不算：斷線時 LiveKit 會把裝置關掉）。
+  useEffect(() => {
+    if (connectionState === ConnectionState.Connected && !interrupted) {
+      onMediaChange?.({ micOn: mic.enabled, camOn: cam.enabled });
+    }
+  }, [connectionState, interrupted, mic.enabled, cam.enabled, onMediaChange]);
+
+  // ── 翻譯 Agent 不在房間太久：請伺服器把它叫回來（期間照規則播原聲＋「無法翻譯」）──
+  const requestTranslator = useCallback(
+    () => onRequestTranslator?.() ?? Promise.resolve(),
+    [onRequestTranslator],
+  );
+  useTranslatorRecovery(routing.agentPresent, connected, requestTranslator);
 
   // ── 瀏覽器擋下自動播放時，讓使用者按一下就能聽到聲音（取代範例的 StartAudio）──
   const { canPlayAudio, startAudio } = useAudioPlayback(room);
@@ -163,17 +236,49 @@ export function Room({
   const notices: RoomNotice[] = [];
   if (reconnecting) notices.push({ id: "reconnecting", text: strings.notice.reconnecting, busy: true });
   else if (justReconnected) notices.push({ id: "reconnected", text: strings.notice.reconnected });
-  if (!canPlayAudio) {
+  if (!canPlayAudio && !interrupted) {
     notices.push({
       id: "audio-blocked",
       text: strings.notice.audioBlocked,
       action: { label: strings.notice.playAudio, onClick: () => void startAudio() },
     });
   }
-  if (deviceNotice) notices.push(deviceNotice);
+  for (const notice of [deviceNotices.audio, deviceNotices.video]) {
+    if (notice) notices.push(notice);
+  }
 
+  // ── 側邊面板：同時只開一個；Esc 或關閉鈕關閉後，焦點回到打開它的按鈕 ──
+  const translationButtonRef = useRef<HTMLButtonElement>(null);
+  const detailsButtonRef = useRef<HTMLButtonElement>(null);
   const togglePanel = (next: Exclude<Panel, null>) =>
     setPanel((current) => (current === next ? null : next));
+  const closePanel = useCallback(() => {
+    const button = panel === "details" ? detailsButtonRef.current : translationButtonRef.current;
+    setPanel(null);
+    button?.focus();
+  }, [panel]);
+
+  useEffect(() => {
+    if (!panel) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      // 下拉選單開著時，它自己處理 Esc（先關選單）並停止事件傳遞。
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      closePanel();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [panel, closePanel]);
+
+  // ── 除錯（只有 ?debug=1）：讓端對端測試能拿到 LiveKit 的 Room（模擬重連、拔麥克風、量音量）──
+  useEffect(() => {
+    if (!debug) return;
+    const target = window as unknown as { __yiqiDebug?: { room: LiveKitRoom } };
+    target.__yiqiDebug = { room };
+    return () => {
+      if (target.__yiqiDebug?.room === room) delete target.__yiqiDebug;
+    };
+  }, [debug, room]);
 
   const alone = people.length === 0;
 
@@ -192,11 +297,9 @@ export function Room({
         </div>
 
         {panel === "translation" && (
-          <TranslationPanel lang={lang} onChangeLang={changeLang} onClose={() => setPanel(null)} />
+          <TranslationPanel lang={lang} onChangeLang={changeLang} onClose={closePanel} />
         )}
-        {panel === "details" && (
-          <DetailsPanel meetingUrl={meetingUrl} onClose={() => setPanel(null)} />
-        )}
+        {panel === "details" && <DetailsPanel meetingUrl={meetingUrl} onClose={closePanel} />}
       </div>
 
       <ControlBar
@@ -208,6 +311,8 @@ export function Room({
         translationOn={translationOn}
         translationPanelOpen={panel === "translation"}
         detailsOpen={panel === "details"}
+        translationButtonRef={translationButtonRef}
+        detailsButtonRef={detailsButtonRef}
         onToggleMic={() => void mic.toggle()}
         onToggleCam={() => void cam.toggle()}
         onToggleTranslation={() => togglePanel("translation")}
@@ -215,7 +320,7 @@ export function Room({
         onLeave={() => onLeave({ micOn: mic.enabled, camOn: cam.enabled })}
       />
 
-      <RoomNotices notices={notices} />
+      <RoomNotices notices={notices} aboveCaptions={translationOn} />
       {readyCardOpen && <ReadyCard meetingUrl={meetingUrl} onClose={onCloseReadyCard} />}
       {debug && (
         <DebugPanel myLang={lang} me={localParticipant} people={people} routing={routing} />

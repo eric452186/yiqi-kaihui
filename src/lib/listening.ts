@@ -131,6 +131,18 @@ export function planListening(input: ListeningInput): ListeningPlan {
   return { speakers, waitStartedAt, nextCheckAt };
 }
 
+/**
+ * 房間裡同時有兩個翻譯 Agent 時（例如兩個人同時請伺服器叫回 Agent），只聽 identity 最小的那個：
+ * 和 Agent 端的規則一樣（identity 較大的會自己離開，translator/src/router.py），不會聽到兩份譯音。
+ */
+export function pickTranslatorAgent<T extends { identity: string }>(agents: readonly T[]): T | undefined {
+  let chosen: T | undefined;
+  for (const agent of agents) {
+    if (chosen === undefined || agent.identity < chosen.identity) chosen = agent;
+  }
+  return chosen;
+}
+
 export interface RemotePublication {
   /** 發布這條音軌的參與者。 */
   ownerIdentity: string;

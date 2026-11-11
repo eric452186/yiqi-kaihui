@@ -2,6 +2,7 @@
 
 import { useId } from "react";
 import { Icon } from "@/components/ui/Icon";
+import { Tooltip } from "@/components/ui/Tooltip";
 import { useCopyToClipboard } from "@/lib/hooks";
 import { strings } from "@/lib/strings";
 
@@ -19,15 +20,16 @@ export function ReadyCard({ meetingUrl, onClose }: { meetingUrl: string; onClose
         <h2 id={titleId} className="pt-1 text-lg leading-7">
           {strings.readyCard.title}
         </h2>
-        <button
-          type="button"
-          aria-label={strings.readyCard.close}
-          title={strings.readyCard.close}
-          onClick={onClose}
-          className="state-layer focus-ring -mt-1 -mr-3 grid size-10 shrink-0 place-items-center rounded-full text-on-surface-variant"
-        >
-          <Icon name="close" />
-        </button>
+        <Tooltip label={strings.readyCard.close} placement="bottom" align="end" tone="dark" className="-mt-1 -mr-3 shrink-0">
+          <button
+            type="button"
+            aria-label={strings.readyCard.close}
+            onClick={onClose}
+            className="state-layer focus-ring grid size-10 shrink-0 place-items-center rounded-full text-on-surface-variant"
+          >
+            <Icon name="close" />
+          </button>
+        </Tooltip>
       </div>
       <p className="mt-3 text-sm leading-5 break-keep text-on-surface-variant wrap-anywhere">
         {strings.readyCard.body}
@@ -39,15 +41,16 @@ export function ReadyCard({ meetingUrl, onClose }: { meetingUrl: string; onClose
         <span aria-live="polite" className="shrink-0 text-sm font-medium text-primary">
           {copied ? strings.readyCard.copied : ""}
         </span>
-        <button
-          type="button"
-          aria-label={strings.readyCard.copyLink}
-          title={strings.readyCard.copyLink}
-          onClick={copy}
-          className="state-layer focus-ring -mr-2 grid size-10 shrink-0 place-items-center rounded-full text-on-surface-variant"
-        >
-          <Icon name="content_copy" />
-        </button>
+        <Tooltip label={strings.readyCard.copyLink} align="end" tone="dark" className="-mr-2 shrink-0">
+          <button
+            type="button"
+            aria-label={strings.readyCard.copyLink}
+            onClick={copy}
+            className="state-layer focus-ring grid size-10 shrink-0 place-items-center rounded-full text-on-surface-variant"
+          >
+            <Icon name="content_copy" />
+          </button>
+        </Tooltip>
       </div>
     </section>
   );

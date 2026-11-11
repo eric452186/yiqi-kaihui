@@ -86,3 +86,11 @@ describe("classifyJoinError", () => {
     expect(classifyJoinError(undefined)).toBe("unavailable");
   });
 });
+
+describe("classifyJoinError（階段 5：token API 查到房間已滿）", () => {
+  it("409 → 這場會議已滿", () => {
+    expect(classifyJoinError(new TokenRequestError(409))).toBe("roomFull");
+    expect(classifyJoinError(new TokenRequestError(500))).toBe("unavailable");
+    expect(classifyJoinError(new TokenRequestError(0))).toBe("network");
+  });
+});

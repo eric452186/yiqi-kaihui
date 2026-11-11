@@ -12,6 +12,33 @@ export interface TokenRequest {
   name: string;
 }
 
+/** API 請求內容最多幾個位元組（名字 40 字、會議代碼 12 字，2 KB 綽綽有餘）。 */
+export const MAX_REQUEST_BYTES = 2048;
+
+export type JsonBodyResult =
+  | { ok: true; value: unknown }
+  | { ok: false; status: 400 | 413; error: string };
+
+/**
+ * 解析 API 的 JSON 請求內容：太大（> MAX_REQUEST_BYTES）回 413，不是 JSON 回 400。
+ * contentLength 是 Content-Length 標頭（沒有時 null），可以先擋掉，不用讀完整個內容。
+ */
+export function parseJsonBody(text: string | null, contentLength: string | null = null): JsonBodyResult {
+  const declared = contentLength === null ? 0 : Number(contentLength);
+  if (Number.isFinite(declared) && declared > MAX_REQUEST_BYTES) {
+    return { ok: false, status: 413, error: "Request body is too large" };
+  }
+  if (text === null) return { ok: false, status: 400, error: "Request body must be JSON" };
+  if (new TextEncoder().encode(text).length > MAX_REQUEST_BYTES) {
+    return { ok: false, status: 413, error: "Request body is too large" };
+  }
+  try {
+    return { ok: true, value: JSON.parse(text) };
+  } catch {
+    return { ok: false, status: 400, error: "Request body must be JSON" };
+  }
+}
+
 export type TokenRequestResult =
   | { ok: true; value: TokenRequest }
   | { ok: false; error: string };

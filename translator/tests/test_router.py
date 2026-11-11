@@ -7,17 +7,14 @@ state (CLAUDE.md 語言規則).
 
 from __future__ import annotations
 
-import sys
-from pathlib import Path
+import asyncio
 from unittest.mock import MagicMock
 
 import pytest
 from livekit import rtc
 
-# Make `src/` importable
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-
-from config import NATIVE_LANG, PARTICIPANT_LANG_ATTR
+import router as router_module
+from config import NATIVE_LANG, PARTICIPANT_LANG_ATTR, TRANSLATOR_MARKER_ATTR
 from router import TranslationRouter
 
 _AUDIO_KIND = rtc.TrackKind.KIND_AUDIO
@@ -53,7 +50,7 @@ def _fake_room(participants):
 
 def _router_with(participants):
     room = _fake_room(participants)
-    router = TranslationRouter(room=room, gemini_api_key="test-key")
+    router = TranslationRouter(room=room)
     # Skip room.on() wiring; emulate "tracks already subscribed" for everyone
     # (agents included, so the tests prove the demand model itself skips them).
     for p in participants:
@@ -196,12 +193,103 @@ def test_agents_are_never_speakers_or_listeners():
 async def test_backfill_skips_agent_tracks():
     agent = _fake_participant("agent-1", None, agent=True)
     human = _fake_participant("human", "en")
-    router = TranslationRouter(room=_fake_room([agent, human]), gemini_api_key="k")
+    router = TranslationRouter(room=_fake_room([agent, human]))
     router.start()
     try:
         assert set(router._speaker_tracks) == {"human"}
     finally:
         await router.aclose()
+
+
+# --- Stage 5 -------------------------------------------------------------------
+
+
+def _fake_session(track):
+    session = MagicMock()
+    session.speaker_track = track
+    return session
+
+
+def test_resubscribed_speaker_track_is_handed_to_running_sessions():
+    """After a LiveKit reconnect the speaker's mic arrives as a new track object;
+    sessions reading the old one would go silent."""
+    speaker = _fake_participant("speaker", "zh-Hant")
+    router = _router_with([speaker])
+    old_track = router._speaker_tracks["speaker"]
+    to_ja = _fake_session(old_track)
+    to_en = _fake_session(old_track)
+    other = _fake_session(MagicMock())
+    router._sessions = {
+        ("speaker", "ja"): to_ja,
+        ("speaker", "en"): to_en,
+        ("other", "ja"): other,
+    }
+    new_track = MagicMock(spec=rtc.RemoteAudioTrack)
+    router._set_speaker_track("speaker", new_track)
+    to_ja.update_track.assert_called_once_with(new_track)
+    to_en.update_track.assert_called_once_with(new_track)
+    other.update_track.assert_not_called()
+    assert router._speaker_tracks["speaker"] is new_track
+
+
+def _agent(identity: str, *, marked: bool = True):
+    p = _fake_participant(identity, None, agent=True)
+    p.attributes = {TRANSLATOR_MARKER_ATTR: "1"} if marked else {}
+    return p
+
+
+@pytest.mark.parametrize(
+    "others,leaves",
+    [
+        ([_agent("AJ_aaa")], True),  # an older translator with a smaller identity
+        ([_agent("AJ_zzz")], False),  # it will leave instead
+        ([_agent("AJ_aaa", marked=False)], False),  # some other agent
+        ([], False),
+    ],
+)
+def test_second_translator_with_larger_identity_leaves(others, leaves):
+    room = _fake_room([*others, _fake_participant("human", "ja")])
+    room.local_participant.identity = "AJ_mmm"
+    on_duplicate = MagicMock()
+    router = TranslationRouter(room=room, on_duplicate=on_duplicate)
+    router._check_duplicate_agents()
+    router._check_duplicate_agents()  # only once
+    assert on_duplicate.call_count == (1 if leaves else 0)
+
+
+async def test_key_or_model_change_reconnects_every_session(monkeypatch):
+    monkeypatch.setattr(router_module, "CONFIG_POLL_SEC", 0.01)
+    fingerprints = iter(["a", "a", "b", "b", "b"])
+    monkeypatch.setattr(
+        router_module, "gemini_settings_fingerprint", lambda: next(fingerprints, "b")
+    )
+    router = _router_with([])
+    session = MagicMock()
+    router._sessions = {("speaker", "ja"): session}
+    task = asyncio.create_task(router._watch_config())
+    await asyncio.sleep(0.1)
+    task.cancel()
+    session.config_changed.assert_called_once()
+
+
+def test_status_line_lists_sessions(caplog):
+    router = _router_with([])
+    session = MagicMock()
+    session.state = "active"
+    session.published = True
+    session.stats.summary.return_value = {
+        "links": 2,
+        "go_aways": 1,
+        "drops": 0,
+        "fatal": 0,
+        "latency_p50": 3.1,
+    }
+    router._sessions = {("speaker", "ja"): session}
+    with caplog.at_level("INFO", logger="translator.router"):
+        router.log_stats()
+    text = caplog.text
+    assert "agent status" in text
+    assert "speaker -> ja: state=active published=True links=2 go_aways=1" in text
 
 
 @pytest.mark.parametrize(

@@ -4,6 +4,7 @@ import {
   FALLBACK_WAIT_MS,
   needsTranslation,
   parseTranslationTrackName,
+  pickTranslatorAgent,
   planListening,
   shouldSubscribe,
   translationChipFor,
@@ -363,5 +364,17 @@ describe("translationChipFor（Z＝Live Translate 偵測到的原文語言）", 
 
   it.each(["original", "waiting", undefined] as const)("%s → 沒有標籤", (mode) => {
     expect(translationChipFor(mode, "zh")).toBeNull();
+  });
+});
+
+describe("pickTranslatorAgent（階段 5：房間裡有兩個翻譯 Agent 時只聽一個）", () => {
+  it("挑 identity 最小的（和 Agent 端一致：較大的會自己離開）", () => {
+    const agents = [{ identity: "agent-AJ_zzz" }, { identity: "agent-AJ_aaa" }, { identity: "agent-AJ_mmm" }];
+    expect(pickTranslatorAgent(agents)?.identity).toBe("agent-AJ_aaa");
+  });
+
+  it("只有一個或沒有", () => {
+    expect(pickTranslatorAgent([{ identity: "agent-1" }])?.identity).toBe("agent-1");
+    expect(pickTranslatorAgent([])).toBeUndefined();
   });
 });

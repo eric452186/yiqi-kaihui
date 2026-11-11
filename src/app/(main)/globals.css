@@ -38,6 +38,10 @@
   --color-on-off: #410e0b;
   --color-hangup: #dc362e; /* 掛斷紅 */
   --color-error: #b3261e;
+
+  /* 滑鼠提示文字（Material 3 plain tooltip）：淺色頁面用深色提示；會議室用淺色提示（bg-on-dark） */
+  --color-inverse: #303030;
+  --color-on-inverse: #f2f2f2;
 }
 
 @layer base {

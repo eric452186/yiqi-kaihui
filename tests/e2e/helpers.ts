@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { expect, type Locator, type Page } from "@playwright/test";
 import { AgentDispatchClient, RoomServiceClient } from "livekit-server-sdk";
 import { TRANSLATOR_AGENT_NAME } from "../../src/lib/config";
@@ -232,4 +233,195 @@ export async function joinFromPreJoin(page: Page, name: string) {
   await expect(joinButton).toBeEnabled();
   await joinButton.click();
   await expect(page.locator("footer").getByRole("button", { name: "退出通話" })).toBeVisible();
+}
+
+// ── 階段 5：斷線、裝置、背景、資源清理用的輔助函式 ─────────────────────────
+
+/** 會議室底部的提示（例如 reconnecting、reconnected、device-audio）。 */
+export function notice(page: Page, id: string): Locator {
+  return page.getByTestId(`notice-${id}`);
+}
+
+/**
+ * 這台電腦上翻譯 Agent 的所有行程（pnpm run dev 的 `src/agent.py dev` 和它開的子行程）。
+ * 用來模擬「跑 Agent 的電腦斷網」：整組暫停（SIGSTOP）再繼續（SIGCONT）。
+ */
+export function agentProcessIds(): number[] {
+  const rows = execFileSync("ps", ["-axo", "pid=,ppid=,command="], { encoding: "utf8" })
+    .split("\n")
+    .map((line) => line.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/))
+    .filter((match): match is RegExpMatchArray => match !== null)
+    .map(([, pid, ppid, command]) => ({ pid: Number(pid), ppid: Number(ppid), command }));
+  const roots = rows.filter((row) => /python\S*\s+src\/agent\.py\s+dev/.test(row.command)).map((row) => row.pid);
+  const ids = new Set(roots);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const row of rows) {
+      if (ids.has(row.ppid) && !ids.has(row.pid)) {
+        ids.add(row.pid);
+        grew = true;
+      }
+    }
+  }
+  return [...ids];
+}
+
+/** 暫停翻譯 Agent 的所有行程 seconds 秒再繼續（一定會繼續，即使中途出錯）。 */
+export async function pauseAgentProcesses(page: Page, seconds: number): Promise<void> {
+  const ids = agentProcessIds();
+  if (ids.length === 0) throw new Error("找不到翻譯 Agent 的行程：請確認 pnpm run dev 有在跑");
+  try {
+    for (const pid of ids) process.kill(pid, "SIGSTOP");
+    await page.waitForTimeout(seconds * 1000);
+  } finally {
+    for (const pid of ids) {
+      try {
+        process.kill(pid, "SIGCONT");
+      } catch {
+        // 行程已經結束
+      }
+    }
+  }
+}
+
+/**
+ * 模擬會議中把麥克風拔掉（Chrome 的假裝置不能真的拔）：讓目前的麥克風音軌發出 ended 事件；
+ * devicesLeft＝false 時同時假裝電腦上沒有任何麥克風（getUserMedia 找不到、清單沒有）。
+ * 需要 ?debug=1（window.__yiqiDebug）。
+ */
+export async function simulateMicUnplug(page: Page, devicesLeft: boolean): Promise<void> {
+  await page.evaluate((left) => {
+    const debug = (window as unknown as { __yiqiDebug: { room: import("livekit-client").Room } }).__yiqiDebug;
+    const publication = debug.room.localParticipant.getTrackPublication(
+      "microphone" as import("livekit-client").Track.Source,
+    );
+    const track = publication?.track?.mediaStreamTrack;
+    if (!track) throw new Error("沒有麥克風音軌");
+    const media = navigator.mediaDevices as MediaDevices & {
+      __original?: { getUserMedia: MediaDevices["getUserMedia"]; enumerateDevices: MediaDevices["enumerateDevices"] };
+    };
+    if (!left && !media.__original) {
+      const original = {
+        getUserMedia: media.getUserMedia.bind(media),
+        enumerateDevices: media.enumerateDevices.bind(media),
+      };
+      media.__original = original;
+      media.getUserMedia = async (constraints) => {
+        if (constraints?.audio) throw new DOMException("Requested device not found", "NotFoundError");
+        return original.getUserMedia(constraints);
+      };
+      media.enumerateDevices = async () =>
+        (await original.enumerateDevices()).filter((device) => device.kind !== "audioinput");
+    }
+    track.stop();
+    track.dispatchEvent(new Event("ended"));
+  }, devicesLeft);
+}
+
+/** 模擬把麥克風接回去：恢復裝置清單，發出 devicechange 事件。 */
+export async function simulateMicReplug(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const media = navigator.mediaDevices as MediaDevices & {
+      __original?: { getUserMedia: MediaDevices["getUserMedia"]; enumerateDevices: MediaDevices["enumerateDevices"] };
+    };
+    if (media.__original) {
+      media.getUserMedia = media.__original.getUserMedia;
+      media.enumerateDevices = media.__original.enumerateDevices;
+      delete media.__original;
+    }
+    media.dispatchEvent(new Event("devicechange"));
+  });
+}
+
+/**
+ * 模擬「Wi-Fi 連著但其實沒有網路」：把這個分頁收聽用的 WebRTC 連線狀態改成 disconnected
+ * （真的斷網時 Chrome 幾秒內會變成這樣）；restore＝true 時改回真正的狀態。需要 ?debug=1。
+ */
+export async function simulateWebRtcDown(page: Page, down: boolean): Promise<number> {
+  return page.evaluate((isDown) => {
+    const store = window as unknown as {
+      __yiqiDebug: { room: import("livekit-client").Room };
+      __iceOverrides?: RTCIceTransport[];
+    };
+    if (!isDown) {
+      for (const transport of store.__iceOverrides ?? []) {
+        delete (transport as unknown as { state?: string }).state;
+        transport.dispatchEvent(new Event("statechange"));
+      }
+      const count = store.__iceOverrides?.length ?? 0;
+      store.__iceOverrides = [];
+      return count;
+    }
+    const transports = new Set<RTCIceTransport>();
+    for (const participant of store.__yiqiDebug.room.remoteParticipants.values()) {
+      for (const publication of participant.trackPublications.values()) {
+        const transport = publication.track?.receiver?.transport?.iceTransport;
+        if (transport) transports.add(transport);
+      }
+    }
+    for (const transport of transports) {
+      Object.defineProperty(transport, "state", { configurable: true, get: () => "disconnected" });
+      transport.dispatchEvent(new Event("statechange"));
+    }
+    store.__iceOverrides = [...transports];
+    return transports.size;
+  }, down);
+}
+
+/** 凍結分頁（像手機切到背景或省電模式：程式完全暫停）ms 毫秒後恢復。 */
+export async function freezePage(page: Page, ms: number): Promise<void> {
+  const session = await page.context().newCDPSession(page);
+  try {
+    await session.send("Page.setWebLifecycleState", { state: "frozen" });
+    await new Promise((resolve) => setTimeout(resolve, ms));
+  } finally {
+    await session.send("Page.setWebLifecycleState", { state: "active" });
+    await session.detach();
+  }
+}
+
+/** 字幕區目前最後一段的 id（看有沒有新的字幕進來）。 */
+export async function lastCaptionId(page: Page): Promise<string> {
+  const segments = await captionSegments(page);
+  return segments.at(-1)?.id ?? "";
+}
+
+/** 會前預覽：把鏡頭關掉。 */
+export async function turnOffPreJoinCamera(page: Page) {
+  const camOff = page.getByRole("button", { name: "開啟鏡頭", exact: true });
+  const camOn = page.getByRole("button", { name: "關閉鏡頭", exact: true });
+  await expect(camOn.or(camOff)).toBeVisible();
+  if (await camOn.isVisible()) await camOn.click();
+  await expect(camOff).toBeVisible();
+}
+
+/** 隨機的會議代碼（abc-defg-hij 格式），測試之間不共用房間。 */
+export function randomMeetingCode(): string {
+  const letters = (n: number) =>
+    Array.from({ length: n }, () => String.fromCharCode(97 + Math.floor(Math.random() * 26))).join("");
+  return `${letters(3)}-${letters(4)}-${letters(3)}`;
+}
+
+/** 目前焦點所在元素的 aria-label。 */
+export async function focusedLabel(page: Page): Promise<string | null> {
+  return page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? null);
+}
+
+/**
+ * 模擬分頁切到背景／回到前景：headless Chrome 不會真的把分頁藏起來（bringToFront 不改變
+ * visibilityState），所以改寫 document.visibilityState 並發出 visibilitychange（頁面與 livekit-client
+ * 收到的就是這個事件，例如背景時暫停收畫面）。更嚴重的「分頁被凍結」用 freezePage。
+ */
+export async function setPageHidden(page: Page, hidden: boolean): Promise<void> {
+  await page.evaluate((isHidden) => {
+    if (isHidden) {
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+    } else {
+      delete (document as unknown as { visibilityState?: string }).visibilityState;
+      delete (document as unknown as { hidden?: boolean }).hidden;
+    }
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, hidden);
 }

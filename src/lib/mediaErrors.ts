@@ -73,6 +73,8 @@ const NETWORK_REASONS = new Set(["ServerUnreachable", "Timeout", "WebSocket"]);
 
 export function classifyJoinError(error: unknown): JoinFailure {
   if (error instanceof TokenRequestError) {
+    // 409：token API 查到房間已經有 8 個人（階段 5，LiveKit 的上限實測沒作用）。
+    if (error.status === 409) return "roomFull";
     return error.status === 0 ? "network" : "unavailable";
   }
   if (typeof error === "object" && error !== null) {

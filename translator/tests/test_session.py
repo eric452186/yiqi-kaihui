@@ -1,28 +1,31 @@
 """Unit tests for the Gemini session: setup (model code, translation config,
-transcriptions) and the lk.translation captions it publishes."""
+transcriptions, resumption), the lk.translation captions it publishes, and the
+connection lifecycle of stage 5 (goAway switch, drops, errors) with fake Gemini
+connections, a fake microphone and a fake room."""
 
 from __future__ import annotations
 
+import array
 import asyncio
+import base64
+import itertools
 import json
-import sys
-from pathlib import Path
-from unittest.mock import MagicMock
+import time
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-# Make `src/` importable
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-
 import session as session_module
 from config import NATIVE_LANG, SUPPORTED_LANGS, gemini_model
-from session import GeminiSession, build_setup_payload
+from gemini_link import GeminiError, parse_server_message
+from metrics import MetricsSink
+from session import GeminiSession, build_setup
 
 DEFAULT_MODEL = "gemini-3.5-live-translate-preview"
 
 
-def test_gemini_model_defaults_to_live_translate_preview(monkeypatch):
-    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+def test_gemini_model_defaults_to_live_translate_preview():
     assert gemini_model() == DEFAULT_MODEL
 
 
@@ -37,15 +40,14 @@ def test_gemini_model_comes_from_env(monkeypatch):
     assert gemini_model() == "gemini-4-live-translate"
 
 
-def test_setup_payload_turns_on_echo_target_language(monkeypatch):
-    monkeypatch.delenv("GEMINI_MODEL", raising=False)
-    setup = build_setup_payload("ja")["setup"]
+def test_setup_payload_turns_on_echo_target_language():
+    setup = build_setup("ja")["setup"]
     assert setup["model"] == f"models/{DEFAULT_MODEL}"
     assert setup["generationConfig"]["translationConfig"] == {
         "targetLanguageCode": "ja",
         "echoTargetLanguage": True,
     }
-    # The rest is unchanged from the upstream example.
+    # Unchanged from the upstream example.
     assert setup["generationConfig"]["responseModalities"] == ["AUDIO"]
     assert setup["outputAudioTranscription"] == {}
     assert setup["realtimeInputConfig"] == {
@@ -56,15 +58,26 @@ def test_setup_payload_turns_on_echo_target_language(monkeypatch):
 def test_setup_payload_turns_on_input_transcription_at_setup_level():
     """Stage 4: the detected source language comes from inputTranscription. It must
     be a setup field: inside generationConfig Gemini closes the socket (1007)."""
-    setup = build_setup_payload("ja")["setup"]
+    setup = build_setup("ja")["setup"]
     assert setup["inputAudioTranscription"] == {}
     assert "inputAudioTranscription" not in setup["generationConfig"]
     assert "outputAudioTranscription" not in setup["generationConfig"]
 
 
+def test_setup_payload_asks_for_resumption_and_compression():
+    """Stage 5: resumption handles (a fresh session asks with {}) and a sliding
+    context window so a session can run longer than 15 minutes."""
+    fresh = build_setup("ja")["setup"]
+    assert fresh["sessionResumption"] == {}
+    assert fresh["contextWindowCompression"] == {"slidingWindow": {}}
+    assert build_setup("ja", "handle-1")["setup"]["sessionResumption"] == {
+        "handle": "handle-1"
+    }
+
+
 def test_setup_payload_uses_model_from_env(monkeypatch):
     monkeypatch.setenv("GEMINI_MODEL", "gemini-4-live-translate")
-    setup = build_setup_payload("zh-Hant")["setup"]
+    setup = build_setup("zh-Hant")["setup"]
     assert setup["model"] == "models/gemini-4-live-translate"
     assert setup["generationConfig"]["translationConfig"]["targetLanguageCode"] == (
         "zh-Hant"
@@ -92,7 +105,7 @@ def test_supported_langs_match_spec():
     assert NATIVE_LANG not in SUPPORTED_LANGS
 
 
-# --- Captions published to lk.translation (stage 4) -------------------------------
+# --- Fakes ----------------------------------------------------------------------
 
 
 class _FakeWriter:
@@ -109,38 +122,221 @@ class _FakeWriter:
 
 
 class _FakeLocalParticipant:
-    """Records every text stream the session sends."""
+    """Records every text stream and track (un)publish the session does."""
 
     def __init__(self) -> None:
         self.sent: list[dict] = []
+        self.track_log: list[tuple[str, str]] = []
+        self._n = 0
 
     async def stream_text(self, *, topic: str, sender_identity: str, attributes: dict):
         header = {"topic": topic, "sender": sender_identity, **attributes}
         return _FakeWriter(self.sent, header)
 
+    async def publish_track(self, track, options):
+        self._n += 1
+        self.track_log.append(("publish", track.name))
+        return SimpleNamespace(sid=f"TR_{self._n}")
 
-def _make_session(monkeypatch) -> tuple[GeminiSession, _FakeLocalParticipant]:
-    monkeypatch.setattr(session_module, "make_audio_source", MagicMock)
+    async def unpublish_track(self, sid):
+        self.track_log.append(("unpublish", sid))
+
+    @property
+    def publishes(self) -> int:
+        return sum(1 for action, _ in self.track_log if action == "publish")
+
+    @property
+    def unpublishes(self) -> int:
+        return sum(1 for action, _ in self.track_log if action == "unpublish")
+
+
+class FakeLink:
+    """A Gemini connection the test drives: push() server messages, fail() it."""
+
+    def __init__(self, label: str) -> None:
+        self.label = label
+        self.last_message_at = time.monotonic()
+        self.sent: list[bytes] = []
+        self.ended_stream = False
+        self.closed = False
+        self._queue: asyncio.Queue = asyncio.Queue()
+
+    def push(self, message: dict) -> None:
+        self._queue.put_nowait(("msg", message))
+
+    def fail(self, error: Exception) -> None:
+        self._queue.put_nowait(("err", error))
+
+    async def send_audio(self, pcm: bytes) -> None:
+        if self.closed:
+            raise ConnectionError("closed")
+        self.sent.append(pcm)
+
+    async def end_audio_stream(self) -> None:
+        self.ended_stream = True
+
+    async def events(self):
+        while True:
+            kind, value = await self._queue.get()
+            if kind == "end":
+                return
+            if kind == "err":
+                raise value
+            self.last_message_at = time.monotonic()
+            yield parse_server_message(value)
+
+    async def close(self) -> None:
+        if not self.closed:
+            self.closed = True
+            self._queue.put_nowait(("end", None))
+
+
+class FakeFactory:
+    """Opens FakeLinks; `script` items: "ok", an Exception to raise, or an
+    asyncio.Event to wait for before opening."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+        self.call_times: list[float] = []
+        self.links: list[FakeLink] = []
+        self.script: list = []
+        # While set, every call raises it (e.g. the quota refusing new connections).
+        self.refuse: Exception | None = None
+
+    async def __call__(self, *, api_key: str, setup: dict, label: str):
+        self.calls.append({"api_key": api_key, "setup": setup["setup"], "label": label})
+        self.call_times.append(time.monotonic())
+        if self.refuse is not None:
+            raise self.refuse
+        outcome = self.script.pop(0) if self.script else "ok"
+        if isinstance(outcome, asyncio.Event):
+            await outcome.wait()
+            outcome = "ok"
+        if isinstance(outcome, Exception):
+            raise outcome
+        link = FakeLink(label)
+        self.links.append(link)
+        return link
+
+    def handle_of(self, call: int):
+        return self.calls[call]["setup"]["sessionResumption"].get("handle")
+
+
+class FakeMic:
+    def __init__(self) -> None:
+        self.queue: asyncio.Queue = asyncio.Queue()
+
+    def feed(self, *chunks: bytes) -> None:
+        for chunk in chunks:
+            self.queue.put_nowait(chunk)
+
+    async def iterate(self):
+        while True:
+            chunk = await self.queue.get()
+            if chunk is None:
+                return
+            yield chunk
+
+
+def _chunk(amplitude: int, marker: int = 0) -> bytes:
+    samples = array.array("h", [amplitude] * 1600)
+    samples[0] = marker  # makes chunks distinguishable
+    return samples.tobytes()
+
+
+LOUD = _chunk(3000)
+QUIET = _chunk(0)
+
+# Translated audio from Gemini (24 kHz): speech, and a 250 ms chunk of the digital
+# silence Live Translate keeps sending while nobody speaks.
+VOICE_1 = array.array("h", [2000] * 10).tobytes()
+VOICE_2 = array.array("h", [-2500] * 10).tobytes()
+SILENCE_250MS = bytes(12000)
+
+
+def _audio(data: bytes) -> dict:
+    return {
+        "serverContent": {
+            "modelTurn": {
+                "parts": [{"inlineData": {"data": base64.b64encode(data).decode()}}]
+            }
+        }
+    }
+
+
+async def wait_until(condition, timeout: float = 3.0) -> None:
+    deadline = time.monotonic() + timeout
+    while not condition():
+        if time.monotonic() > deadline:
+            raise AssertionError("condition not met in time")
+        await asyncio.sleep(0.01)
+
+
+@pytest.fixture
+def harness(monkeypatch):
+    """A GeminiSession wired to fakes; returns (session, factory, mics, participant, played)."""
+    monkeypatch.setattr(
+        session_module, "make_audio_source", lambda: MagicMock(aclose=AsyncMock())
+    )
+    monkeypatch.setattr(
+        session_module.rtc.LocalAudioTrack,
+        "create_audio_track",
+        staticmethod(lambda name, source: SimpleNamespace(name=name)),
+    )
+    played: list[bytes] = []
+
+    async def push_pcm(_source, pcm):
+        played.append(pcm)
+
+    monkeypatch.setattr(session_module, "push_pcm_to_source", push_pcm)
+    monkeypatch.setattr(session_module, "gemini_api_key", lambda: "test-key")
+    mics: dict[object, FakeMic] = {}
+
+    def iter_pcm(track):
+        return mics.setdefault(track, FakeMic()).iterate()
+
+    monkeypatch.setattr(session_module, "iter_pcm_for_gemini", iter_pcm)
+    # Fast timings for tests.
+    monkeypatch.setattr(session_module, "DRAIN_IDLE_SEC", 0.1)
+    monkeypatch.setattr(session_module, "DRAIN_AFTER_SPEECH_SEC", 0.1)
+    monkeypatch.setattr(session_module, "GEMINI_RECONNECT_BACKOFF_SEC", [0.01])
+
+    participant = _FakeLocalParticipant()
     room = MagicMock()
-    room.local_participant = _FakeLocalParticipant()
+    room.name = "abc-defg-hij"
+    room.local_participant = participant
+    factory = FakeFactory()
+    track = object()
     gemini = GeminiSession(
         room=room,
         speaker_identity="speaker-a",
-        speaker_track=MagicMock(),
+        speaker_track=track,
         target_lang="ja",
-        gemini_api_key="test-key",
+        link_factory=factory,
     )
-    return gemini, room.local_participant
+    mics[track] = FakeMic()
+    yield SimpleNamespace(
+        session=gemini,
+        factory=factory,
+        mic=mics[track],
+        mics=mics,
+        participant=participant,
+        played=played,
+    )
 
 
-async def _pump(gemini: GeminiSession, messages: list[dict]) -> asyncio.Event:
-    async def ws():
-        for message in messages:
-            yield json.dumps(message, ensure_ascii=False)
+async def _started(h) -> FakeLink:
+    await h.session.start()
+    await wait_until(lambda: h.session.published)
+    return h.factory.links[0]
 
-    setup_complete = asyncio.Event()
-    await gemini._pump_output(ws(), setup_complete)
-    return setup_complete
+
+# --- Captions published to lk.translation (stage 4) -------------------------------
+
+
+async def _feed(gemini: GeminiSession, messages: list[dict]) -> None:
+    for message in messages:
+        await gemini._handle_event(parse_server_message(message))
 
 
 def _captions(sent: list[dict]) -> list[tuple[str, str, str | None]]:
@@ -161,12 +357,11 @@ def _input(text: str | None, language: str) -> dict:
     return {"serverContent": {"inputTranscription": transcription}}
 
 
-async def test_captions_follow_sentences_pauses_and_the_detected_language(monkeypatch):
+async def test_captions_follow_sentences_pauses_and_the_detected_language(harness):
     """Message order recorded from Gemini Live Translate (zh speech -> ja, then the
     speaker switches to English); no turnComplete ever arrives."""
-    gemini, participant = _make_session(monkeypatch)
-    setup_complete = await _pump(
-        gemini,
+    await _feed(
+        harness.session,
         [
             {"setupComplete": {}},
             _input("大家好,今天我們來", "zh"),
@@ -184,8 +379,8 @@ async def test_captions_follow_sentences_pauses_and_the_detected_language(monkey
             _output("おはようございます。"),
         ],
     )
-    assert setup_complete.is_set()
-    assert _captions(participant.sent) == [
+    sent = harness.participant.sent
+    assert _captions(sent) == [
         ("皆さん、こんにちは。", "true", "zh"),
         ("今日は新製品", "false", "zh"),
         ("の発売計画について話し", "false", "zh"),
@@ -194,17 +389,16 @@ async def test_captions_follow_sentences_pauses_and_the_detected_language(monkey
         ("", "true", "zh"),
         ("おはようございます。", "true", "en"),
     ]
-    for caption in participant.sent:
+    for caption in sent:
         assert caption["topic"] == "lk.translation"
         assert caption["sender"] == "speaker-a"
         assert caption["source_identity"] == "speaker-a"
         assert caption["target_lang"] == "ja"
 
 
-async def test_caption_without_detected_language_has_no_source_lang(monkeypatch):
-    gemini, participant = _make_session(monkeypatch)
-    await _pump(gemini, [_output("こんにちは。")])
-    assert participant.sent == [
+async def test_caption_without_detected_language_has_no_source_lang(harness):
+    await _feed(harness.session, [_output("こんにちは。")])
+    assert harness.participant.sent == [
         {
             "topic": "lk.translation",
             "sender": "speaker-a",
@@ -216,34 +410,596 @@ async def test_caption_without_detected_language_has_no_source_lang(monkeypatch)
     ]
 
 
-async def test_turn_complete_finishes_an_open_caption(monkeypatch):
-    gemini, participant = _make_session(monkeypatch)
-    await _pump(
-        gemini,
+async def test_turn_complete_finishes_an_open_caption(harness):
+    await _feed(
+        harness.session,
         [
             _output("今日は"),
             {"serverContent": {"turnComplete": True}},
             {"serverContent": {"turnComplete": True}},
         ],
     )
-    assert _captions(participant.sent) == [
+    assert _captions(harness.participant.sent) == [
         ("今日は", "false", None),
         ("", "true", None),
     ]
 
 
-async def test_closing_the_session_finishes_an_open_caption(monkeypatch):
-    gemini, participant = _make_session(monkeypatch)
-    await _pump(gemini, [_input("今天", "zh"), _output("今日は")])
-    await gemini.aclose()
-    assert _captions(participant.sent) == [
+async def test_closing_the_session_finishes_an_open_caption(harness):
+    await _feed(harness.session, [_input("今天", "zh"), _output("今日は")])
+    await harness.session.aclose()
+    assert _captions(harness.participant.sent) == [
         ("今日は", "false", "zh"),
         ("", "true", "zh"),
     ]
 
 
-async def test_closing_after_a_finished_sentence_sends_nothing_more(monkeypatch):
-    gemini, participant = _make_session(monkeypatch)
-    await _pump(gemini, [_output("今日は。")])
-    await gemini.aclose()
-    assert _captions(participant.sent) == [("今日は。", "true", None)]
+async def test_closing_after_a_finished_sentence_sends_nothing_more(harness):
+    await _feed(harness.session, [_output("今日は。")])
+    await harness.session.aclose()
+    assert _captions(harness.participant.sent) == [("今日は。", "true", None)]
+
+
+# --- Connection lifecycle (stage 5) -------------------------------------------------
+
+
+async def test_track_is_published_only_after_gemini_setup(harness):
+    gate = asyncio.Event()
+    harness.factory.script = [gate]
+    await harness.session.start()
+    await asyncio.sleep(0.05)
+    assert harness.participant.publishes == 0
+    gate.set()
+    await wait_until(lambda: harness.session.published)
+    assert harness.participant.track_log == [("publish", "tx:speaker-a:ja")]
+    assert harness.factory.calls[0]["api_key"] == "test-key"
+    await harness.session.aclose()
+
+
+async def test_audio_goes_to_gemini_in_order(harness):
+    link = await _started(harness)
+    chunks = [_chunk(3000, i) for i in range(5)]
+    harness.mic.feed(*chunks)
+    await wait_until(lambda: len(link.sent) == 5)
+    assert link.sent == chunks
+    await harness.session.aclose()
+
+
+async def test_go_away_switches_at_a_pause_and_resumes_with_the_latest_handle(harness):
+    h = harness
+    link1 = await _started(h)
+    link1.push({"sessionResumptionUpdate": {"newHandle": "h1", "resumable": True}})
+    link1.push({"sessionResumptionUpdate": {"newHandle": "h2", "resumable": True}})
+    h.mic.feed(LOUD, LOUD)
+    await wait_until(lambda: len(link1.sent) == 2)
+
+    link1.push({"goAway": {"timeLeft": "30s"}})
+    await wait_until(lambda: len(h.factory.links) == 2)
+    link2 = h.factory.links[1]
+    assert h.factory.handle_of(1) == "h2"
+
+    # Still speaking: input stays on the old connection until a pause.
+    h.mic.feed(LOUD, LOUD, LOUD)
+    await wait_until(lambda: len(link1.sent) == 5)
+    assert link2.sent == []
+
+    # Gemini of the new connection answers early; the old one is still translating.
+    link2.push(_audio(VOICE_2))
+    link1.push(_audio(VOICE_1))
+
+    # Six quiet chunks (0.6 s): the sixth goes to the new connection.
+    h.mic.feed(*[QUIET] * 6)
+    await wait_until(lambda: len(link2.sent) == 1)
+    assert len(link1.sent) == 10
+    await wait_until(lambda: link1.ended_stream)
+
+    # The old connection drains and closes, then the new one's audio plays.
+    await wait_until(lambda: link1.closed)
+    await wait_until(lambda: len(h.played) == 2)
+    assert h.played == [VOICE_1, VOICE_2]
+
+    stats = h.session.stats
+    assert (stats.go_aways, stats.planned_switches, stats.resumed) == (1, 1, 1)
+    assert h.participant.unpublishes == 0  # listeners never lost the track
+    h.mic.feed(LOUD)
+    await wait_until(lambda: len(link2.sent) == 2)
+    await h.session.aclose()
+
+
+async def test_go_away_switches_at_the_deadline_without_a_pause(harness, monkeypatch):
+    monkeypatch.setattr(session_module, "GOAWAY_SAFETY_SEC", 0.0)
+    h = harness
+    link1 = await _started(h)
+    link1.push({"goAway": {"timeLeft": "0.3s"}})
+    await wait_until(lambda: len(h.factory.links) == 2)
+    await wait_until(lambda: link1.ended_stream, timeout=2)
+    h.mic.feed(LOUD)
+    await wait_until(lambda: len(h.factory.links[1].sent) == 1)
+    assert h.session.stats.planned_switches == 1
+    await h.session.aclose()
+
+
+async def test_unexpected_drop_keeps_the_audio_and_resumes(harness):
+    h = harness
+    link1 = await _started(h)
+    link1.push({"sessionResumptionUpdate": {"newHandle": "h1", "resumable": True}})
+    h.mic.feed(LOUD)
+    await wait_until(lambda: len(link1.sent) == 1)
+
+    gate = asyncio.Event()
+    h.factory.script = [gate]
+    link1.fail(GeminiError("network", "connection lost"))
+    await wait_until(lambda: len(h.factory.calls) == 2)
+
+    spoken = [_chunk(3000, i) for i in range(1, 4)]
+    h.mic.feed(*spoken)  # said while reconnecting
+    await asyncio.sleep(0.05)
+    gate.set()
+    await wait_until(lambda: len(h.factory.links) == 2)
+    link2 = h.factory.links[1]
+    last = _chunk(3000, 9)
+    h.mic.feed(last)
+    await wait_until(lambda: len(link2.sent) == 4)
+    assert link2.sent == [*spoken, last]
+    assert h.factory.handle_of(1) == "h1"
+    assert h.session.stats.unexpected_drops == 1
+    assert h.participant.unpublishes == 0  # back within OUTAGE_UNPUBLISH_SEC
+    await h.session.aclose()
+
+
+async def test_long_outage_unpublishes_then_republishes(harness, monkeypatch):
+    monkeypatch.setattr(session_module, "OUTAGE_UNPUBLISH_SEC", 0.15)
+    h = harness
+    link1 = await _started(h)
+    h.factory.script = [GeminiError("network", "down")] * 30
+    link1.fail(GeminiError("network", "down"))
+    await wait_until(lambda: h.participant.unpublishes == 1)
+    assert not h.session.published
+    assert h.session.state == "reconnecting"
+    h.factory.script = []
+    await wait_until(lambda: h.session.published)
+    assert h.participant.publishes == 2
+    assert h.session.stats.outage_unpublishes == 1
+    await h.session.aclose()
+
+
+async def test_wrong_key_stops_translation_until_the_key_changes(harness, monkeypatch):
+    monkeypatch.setattr(session_module, "FATAL_RETRY_SEC", 30.0)
+    h = harness
+    link1 = await _started(h)
+    # The key in .env.local was changed to a wrong one (router -> config_changed).
+    h.factory.script = [
+        GeminiError("auth", "API key not valid. Please pass a valid API key.")
+    ]
+    h.session.config_changed()
+    await wait_until(lambda: h.session.state == "suspended")
+    assert link1.ended_stream and link1.closed
+    assert not h.session.published
+    assert h.participant.unpublishes == 1
+    calls = len(h.factory.calls)
+    await asyncio.sleep(0.2)
+    assert len(h.factory.calls) == calls  # no quick retries
+
+    # The key is fixed: translation comes back.
+    h.session.config_changed()
+    await wait_until(lambda: h.session.published)
+    assert h.session.state == "active"
+    assert h.session.stats.fatal_errors == 1
+    await h.session.aclose()
+
+
+async def test_quota_exhausted_retries_after_the_fatal_delay(
+    harness, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(session_module, "QUOTA_RETRY_SEC", [0.2])
+    h = harness
+    metrics_file = tmp_path / "metrics.jsonl"
+    h.session._metrics = MetricsSink(str(metrics_file))
+    h.factory.script = [
+        GeminiError(
+            "quota", "Resource has been exhausted (e.g. check quota).", code=1011
+        )
+    ]
+    await h.session.start()
+    await wait_until(lambda: h.session.state == "suspended")
+    assert h.participant.publishes == 0  # never published a silent track
+    await wait_until(lambda: h.session.published, timeout=2)
+    assert len(h.factory.calls) == 2
+    await h.session.aclose()
+    # The metrics keep Gemini's own reason (the long-test report shows it).
+    events = [json.loads(line) for line in metrics_file.read_text().splitlines()]
+    fatal = next(event for event in events if event["event"] == "fatal")
+    assert (fatal["kind"], fatal["code"]) == ("quota", 1011)
+    assert "exhausted" in fatal["detail"]
+    order = [
+        e["event"] for e in events if e["event"] in ("fatal", "recovered", "published")
+    ]
+    assert order == ["fatal", "recovered", "published"]
+
+
+async def test_unknown_handle_starts_a_fresh_session(harness):
+    h = harness
+    link1 = await _started(h)
+    link1.push({"sessionResumptionUpdate": {"newHandle": "h1", "resumable": True}})
+    await asyncio.sleep(0.05)
+    h.factory.script = [
+        GeminiError("session_not_found", "BidiGenerateContent session not found")
+    ]
+    link1.fail(GeminiError("network", "lost"))
+    await wait_until(lambda: len(h.factory.links) == 2)
+    assert h.factory.handle_of(1) == "h1"
+    assert h.factory.handle_of(2) is None
+    assert h.session.stats.resume_failed == 1
+    await h.session.aclose()
+
+
+async def test_silent_connection_is_replaced(harness, monkeypatch):
+    monkeypatch.setattr(session_module, "GEMINI_IDLE_TIMEOUT_SEC", 0.3)
+    h = harness
+    link1 = await _started(h)
+    for _ in range(12):  # keep sending; Gemini says nothing back
+        h.mic.feed(LOUD)
+        await asyncio.sleep(0.1)
+    await wait_until(lambda: len(h.factory.links) == 2, timeout=3)
+    assert link1.closed
+    await h.session.aclose()
+
+
+async def test_a_connection_waiting_for_its_first_audio_is_not_taken_for_dead(
+    harness, monkeypatch
+):
+    """Gemini says nothing until it gets audio: a speaker who starts talking long
+    after the connection opened (or after a switch) must not trigger a reconnect.
+    Only silence from Gemini after the first audio counts."""
+    monkeypatch.setattr(session_module, "GEMINI_IDLE_TIMEOUT_SEC", 1.5)
+    h = harness
+    link1 = await _started(h)
+    await asyncio.sleep(2.0)  # the speaker is quiet; Gemini sends nothing
+    for _ in range(12):  # 1.2 s of speech before Gemini's first answer
+        h.mic.feed(LOUD)
+        await asyncio.sleep(0.1)
+    # (the watchdog looks at least once a second: the old one fired by now)
+    link1.push(_audio(VOICE_1))
+    await asyncio.sleep(0.2)
+    assert len(h.factory.links) == 1 and not link1.closed
+    assert h.session.stats.unexpected_drops == 0
+    await h.session.aclose()
+
+
+async def test_a_quiet_connection_gets_a_keepalive_before_gemini_closes_it(
+    harness, monkeypatch
+):
+    """Gemini closes a connection that got no audio for 120 s, and a quiet speaker
+    sends none: after GEMINI_KEEPALIVE_SEC without audio it gets 100 ms of
+    silence. Gemini does not answer silence, so that is not "sending" for the
+    no-message watchdog."""
+    monkeypatch.setattr(session_module, "GEMINI_KEEPALIVE_SEC", 0.3)
+    monkeypatch.setattr(session_module, "GEMINI_IDLE_TIMEOUT_SEC", 0.3)
+    h = harness
+    link = await _started(h)
+    assert len(session_module.SILENT_CHUNK) == 3200  # 100 ms at 16 kHz
+    await wait_until(lambda: len(link.sent) >= 2, timeout=4)
+    assert set(link.sent) == {session_module.SILENT_CHUNK}
+    await asyncio.sleep(1.2)  # Gemini stays silent: no reconnect
+    assert len(h.factory.links) == 1 and not link.closed
+    assert h.session.stats.keepalives >= 2
+    await h.session.aclose()
+
+
+async def test_no_keepalive_while_the_speaker_talks(harness, monkeypatch):
+    monkeypatch.setattr(session_module, "GEMINI_KEEPALIVE_SEC", 0.5)
+    h = harness
+    link = await _started(h)
+    for _ in range(12):
+        h.mic.feed(LOUD)
+        await asyncio.sleep(0.1)
+    await wait_until(lambda: len(link.sent) == 12)
+    assert set(link.sent) == {LOUD}
+    assert h.session.stats.keepalives == 0
+    await h.session.aclose()
+
+
+async def test_an_inactivity_close_reconnects_without_unpublishing(harness):
+    h = harness
+    link1 = await _started(h)
+    link1.fail(GeminiError("closed", "Session closed due to client inactivity."))
+    await wait_until(lambda: len(h.factory.links) == 2)
+    assert h.session.published
+    assert h.participant.unpublishes == 0
+    assert h.session.stats.fatal_errors == 0
+    await h.session.aclose()
+
+
+async def test_speaking_again_after_a_long_quiet_spell_is_not_taken_for_dead(
+    harness, monkeypatch
+):
+    """Even if Gemini went quiet while nobody spoke, speech after the pause gets a
+    full timeout to be answered; a connection that stays silent then is replaced."""
+    monkeypatch.setattr(session_module, "GEMINI_IDLE_TIMEOUT_SEC", 1.5)
+    h = harness
+    link1 = await _started(h)
+    h.mic.feed(LOUD)
+    await wait_until(lambda: len(link1.sent) == 1)
+    link1.push(_audio(VOICE_1))
+    await asyncio.sleep(2.0)  # quiet: nothing sent, Gemini sends nothing either
+    for _ in range(12):  # speaking again; Gemini answers after 1.2 s
+        h.mic.feed(LOUD)
+        await asyncio.sleep(0.1)
+    link1.push(_audio(VOICE_2))
+    await asyncio.sleep(0.2)
+    assert len(h.factory.links) == 1 and not link1.closed
+    for _ in range(25):  # keeps speaking, Gemini never answers again: dead
+        h.mic.feed(LOUD)
+        await asyncio.sleep(0.1)
+    await wait_until(lambda: len(h.factory.links) == 2, timeout=3)
+    assert link1.closed
+    await h.session.aclose()
+
+
+async def test_new_speaker_track_is_read_after_update(harness):
+    h = harness
+    link = await _started(h)
+    new_track = object()
+    h.session.update_track(new_track)
+    await asyncio.sleep(0.05)
+    h.mics[new_track].feed(LOUD, LOUD)
+    await wait_until(lambda: len(link.sent) == 2)
+    assert h.session.speaker_track is new_track
+    await h.session.aclose()
+
+
+async def test_aclose_cleans_up(harness):
+    h = harness
+    link = await _started(h)
+    tasks = [h.session._input_task, *h.session._tasks]
+    await h.session.aclose()
+    assert all(task.done() for task in tasks)
+    assert link.closed
+    assert not h.session.published
+    assert h.participant.unpublishes == 1
+    await h.session.aclose()  # idempotent
+    assert h.participant.unpublishes == 1
+
+
+async def test_latency_is_measured_from_speech_onset_to_translated_audio(harness):
+    h = harness
+    link = await _started(h)
+    h.mic.feed(LOUD)
+    await wait_until(lambda: len(link.sent) == 1)
+    await asyncio.sleep(0.2)
+    link.push(_audio(SILENCE_250MS))  # Gemini's silence does not end the wait
+    await wait_until(lambda: len(h.played) == 1)
+    assert list(h.session.stats.latency.samples) == []
+    link.push(_audio(VOICE_1))
+    await wait_until(lambda: len(h.played) == 2)
+    samples = list(h.session.stats.latency.samples)
+    assert len(samples) == 1
+    assert 0.15 < samples[0] < 1.0
+    await h.session.aclose()
+
+
+async def test_long_translated_silence_is_skipped_but_short_pauses_are_kept(harness):
+    """Live Translate never stops sending audio: up to 1 s of silence in a row is
+    played (pauses inside the translation), the rest is skipped so speech that
+    queued up behind it plays at once."""
+    h = harness
+    link = await _started(h)
+    link.push(_audio(VOICE_1))
+    for _ in range(8):  # 2 s of silence
+        link.push(_audio(SILENCE_250MS))
+    link.push(_audio(VOICE_2))
+    link.push(_audio(SILENCE_250MS))  # a short pause after speech is kept again
+    await wait_until(lambda: len(h.played) == 7)
+    assert h.played == [VOICE_1, *[SILENCE_250MS] * 4, VOICE_2, SILENCE_250MS]
+    assert h.session.stats.silent_chunks_skipped == 4
+    assert h.session.stats.audio_chunks_out == 7
+    await h.session.aclose()
+
+
+async def test_go_away_drain_ends_after_the_last_audible_audio_despite_silence(
+    harness, monkeypatch
+):
+    """After audioStreamEnd the old connection keeps sending silence; it is closed
+    DRAIN_IDLE_SEC after its last audible audio, not after DRAIN_MAX_SEC, so the
+    new connection's translation does not wait behind it."""
+    monkeypatch.setattr(session_module, "DRAIN_IDLE_SEC", 0.3)
+    monkeypatch.setattr(session_module, "DRAIN_MAX_SEC", 5.0)
+    h = harness
+    link1 = await _started(h)
+    h.mic.feed(LOUD)
+    await wait_until(lambda: len(link1.sent) == 1)
+    link1.push({"goAway": {"timeLeft": "30s"}})
+    await wait_until(lambda: len(h.factory.links) == 2)
+    link2 = h.factory.links[1]
+    h.mic.feed(*[QUIET] * 6)
+    await wait_until(lambda: link1.ended_stream)
+    link1.push(_audio(VOICE_1))  # the end of what it heard
+
+    async def keep_sending_silence():
+        while not link1.closed:
+            link1.push(_audio(SILENCE_250MS))
+            await asyncio.sleep(0.05)
+
+    silence = asyncio.create_task(keep_sending_silence())
+    started = time.monotonic()
+    await wait_until(lambda: link1.closed, timeout=3)
+    assert time.monotonic() - started < 1.5
+    await silence
+    link2.push(_audio(VOICE_2))
+    await wait_until(lambda: VOICE_2 in h.played)
+    await h.session.aclose()
+
+
+async def test_go_away_drain_waits_for_the_late_translation_of_the_last_words(
+    harness, monkeypatch
+):
+    """The translation of the last words can come a few seconds after them (after
+    a silent gap): the old connection stays open DRAIN_AFTER_SPEECH_SEC after the
+    last speech it was sent, even when its output was silent meanwhile."""
+    monkeypatch.setattr(session_module, "DRAIN_AFTER_SPEECH_SEC", 1.0)
+    monkeypatch.setattr(session_module, "DRAIN_MAX_SEC", 5.0)
+    h = harness
+    link1 = await _started(h)
+    link1.push({"goAway": {"timeLeft": "30s"}})
+    await wait_until(lambda: len(h.factory.links) == 2)
+    h.mic.feed(LOUD)  # the last words, still to the old connection
+    await wait_until(lambda: len(link1.sent) == 1)
+    last_words_at = time.monotonic()
+    h.mic.feed(*[QUIET] * 6)
+    await wait_until(lambda: link1.ended_stream)
+    link1.push(_audio(SILENCE_250MS))
+    await asyncio.sleep(0.5)
+    assert not link1.closed  # silent so far, but the translation is still coming
+    link1.push(_audio(VOICE_1))
+    await wait_until(lambda: VOICE_1 in h.played)
+    await wait_until(lambda: link1.closed, timeout=3)
+    assert time.monotonic() - last_words_at >= 1.0
+    await h.session.aclose()
+
+
+QUOTA = GeminiError("quota", "You exceeded your current quota", code=1011)
+
+
+async def test_quota_errors_are_retried_sooner_then_less_often(harness, monkeypatch):
+    """Per-minute quotas: 15 s, 30 s, then 60 s between tries (scaled down here)."""
+    monkeypatch.setattr(session_module, "QUOTA_RETRY_SEC", [0.1, 0.2, 0.4])
+    h = harness
+    h.factory.script = [QUOTA, QUOTA, QUOTA]
+    await h.session.start()
+    await wait_until(lambda: h.session.published, timeout=3)
+    times = h.factory.call_times
+    gaps = [b - a for a, b in itertools.pairwise(times)]
+    assert len(gaps) == 3
+    assert 0.09 < gaps[0] < 0.19
+    assert 0.19 < gaps[1] < 0.35
+    assert 0.39 < gaps[2] < 0.6
+    assert h.session.stats.fatal_errors == 3
+    await h.session.aclose()
+
+
+def test_only_quota_errors_use_the_short_retry(harness):
+    session = harness.session
+    session._suspended_kind = "auth"
+    session._fatal_streak = 1
+    assert session._retry_delay() == session_module.FATAL_RETRY_SEC
+    session._suspended_kind = "quota"
+    assert [
+        (setattr(session, "_fatal_streak", n), session._retry_delay())[1]
+        for n in (1, 2, 3, 4)
+    ] == [15.0, 30.0, 60.0, 60.0]
+
+
+async def test_go_away_retries_a_refused_next_connection(harness, monkeypatch):
+    """The extra connection for the switch is refused once (quota), then opens."""
+    monkeypatch.setattr(session_module, "SWITCH_RETRY_SEC", 0.05)
+    h = harness
+    link1 = await _started(h)
+    h.factory.script = [QUOTA]
+    link1.push({"goAway": {"timeLeft": "30s"}})
+    await wait_until(lambda: len(h.factory.links) == 2)
+    h.mic.feed(*[QUIET] * 6)
+    await wait_until(lambda: link1.closed)
+    assert h.session.stats.planned_switches == 1
+    assert h.session.stats.reconnect_switches == 0
+    assert h.session.state == "active"  # a refused extra connection is not fatal
+    assert h.participant.unpublishes == 0
+    await h.session.aclose()
+
+
+async def test_go_away_without_a_next_connection_closes_the_old_one_at_a_pause(
+    harness, monkeypatch
+):
+    """When the next connection never opens in time, the old one is closed by us at
+    a pause (before the server aborts it with 1008), the audio in between is kept,
+    and the session resumes on a new connection right after."""
+    monkeypatch.setattr(session_module, "GOAWAY_SAFETY_SEC", 0.0)
+    monkeypatch.setattr(session_module, "SWITCH_RETRY_SEC", 0.05)
+    monkeypatch.setattr(session_module, "SWITCH_RECONNECT_LEAD_SEC", 0.6)
+    monkeypatch.setattr(session_module, "RECONNECT_DRAIN_SEC", 0.3)
+    h = harness
+    link1 = await _started(h)
+    link1.push({"sessionResumptionUpdate": {"newHandle": "h1", "resumable": True}})
+    h.factory.refuse = QUOTA
+    link1.push({"goAway": {"timeLeft": "2s"}})
+    await wait_until(lambda: len(h.factory.calls) >= 2)
+    h.mic.feed(*[QUIET] * 6)  # a pause
+    await wait_until(lambda: link1.ended_stream, timeout=3)
+    h.factory.refuse = None  # the old connection is going away: room for a new one
+    await wait_until(lambda: link1.closed, timeout=3)
+    spoken = [_chunk(3000, i) for i in range(1, 4)]
+    h.mic.feed(*spoken)
+    await wait_until(lambda: len(h.factory.links) == 2, timeout=3)
+    link2 = h.factory.links[1]
+    last = _chunk(3000, 9)
+    h.mic.feed(last)
+    await wait_until(lambda: last in link2.sent)
+    assert link2.sent[-4:] == [*spoken, last]
+    assert h.factory.handle_of(len(h.factory.calls) - 1) == "h1"
+    stats = h.session.stats
+    assert (stats.reconnect_switches, stats.planned_switches) == (1, 0)
+    assert stats.unexpected_drops == 0  # we closed it; the server did not abort it
+    assert stats.fatal_errors == 0  # refused extra connections are not fatal
+    assert h.participant.unpublishes == 0
+    await h.session.aclose()
+
+
+# --- Only speech goes to Gemini (the gate, stage 5) ------------------------------
+
+
+async def test_silence_is_not_sent_and_speech_starts_with_the_preroll(harness):
+    h = harness
+    link = await _started(h)
+    quiet = [_chunk(0, i) for i in range(1, 9)]  # 0.8 s of silence
+    h.mic.feed(*quiet)
+    await asyncio.sleep(0.1)
+    assert link.sent == []  # silence costs nothing
+    loud = _chunk(3000, 99)
+    h.mic.feed(loud)
+    await wait_until(lambda: len(link.sent) == 6)
+    # The 0.5 s before the first loud chunk goes too, so the first syllable is kept.
+    assert link.sent == [*quiet[-5:], loud]
+    assert h.session.stats.gate_opens == 1
+    await h.session.aclose()
+
+
+async def test_the_gate_closes_after_the_tail_with_audio_stream_end(harness):
+    h = harness
+    link = await _started(h)
+    h.mic.feed(LOUD, *[QUIET] * 20)  # speech, then the 2 s tail
+    await wait_until(lambda: link.ended_stream)
+    assert len(link.sent) == 21
+    h.mic.feed(*[_chunk(0, i) for i in range(1, 31)])  # 3 s of silence: not sent
+    await asyncio.sleep(0.1)
+    assert len(link.sent) == 21
+    h.mic.feed(LOUD)  # speaking again: the last 0.5 s of silence + the speech
+    await wait_until(lambda: len(link.sent) == 27)
+    assert link.sent[-1] == LOUD
+    assert link.sent[-6:-1] == [_chunk(0, i) for i in range(26, 31)]
+    stats = h.session.stats
+    assert stats.gate_opens == 2
+    assert stats.audio_chunks_in == 52
+    assert stats.audio_chunks_sent == 27
+    assert stats.summary()["sent_ratio"] == round(27 / 52, 3)
+    await h.session.aclose()
+
+
+async def test_a_gate_closed_during_a_reconnect_ends_the_stream_on_the_new_connection(
+    harness,
+):
+    h = harness
+    link1 = await _started(h)
+    h.mic.feed(LOUD)
+    await wait_until(lambda: len(link1.sent) == 1)
+    gate = asyncio.Event()
+    h.factory.script = [gate]
+    link1.fail(GeminiError("network", "connection lost"))
+    await wait_until(lambda: len(h.factory.calls) == 2)
+    h.mic.feed(LOUD, *[QUIET] * 20)  # the speech ends while reconnecting
+    await asyncio.sleep(0.1)
+    gate.set()
+    await wait_until(lambda: len(h.factory.links) == 2)
+    link2 = h.factory.links[1]
+    h.mic.feed(QUIET)  # any chunk: the kept audio goes out, then the end marker
+    await wait_until(lambda: link2.ended_stream)
+    assert len(link2.sent) == 21
+    await h.session.aclose()

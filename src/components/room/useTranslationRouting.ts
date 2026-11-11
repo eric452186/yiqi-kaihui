@@ -11,6 +11,7 @@ import { RoomEvent, Track, type Room } from "livekit-client";
 import { PARTICIPANT_LANG_ATTR } from "@/lib/config";
 import {
   parseTranslationTrackName,
+  pickTranslatorAgent,
   planListening,
   shouldSubscribe,
   type ListenMode,
@@ -77,16 +78,15 @@ function createRoutingStore(room: Room, myLang: PreferredLang) {
     timer = undefined;
 
     const remotes = [...room.remoteParticipants.values()];
-    const agents = remotes.filter((participant) => participant.isAgent);
     const people = remotes.filter((participant) => !participant.isAgent);
-    const agentPresent = agents.length > 0;
+    // 兩個翻譯 Agent 同時在房間時（叫回 Agent 剛好同時發生），只聽其中一個，不會聽到兩份譯音。
+    const translator = pickTranslatorAgent(remotes.filter((participant) => participant.isAgent));
+    const agentPresent = translator !== undefined;
 
     const translationTracks = new Set<string>();
-    for (const agent of agents) {
-      for (const publication of agent.audioTrackPublications.values()) {
-        if (parseTranslationTrackName(publication.trackName)) {
-          translationTracks.add(publication.trackName);
-        }
+    for (const publication of translator?.audioTrackPublications.values() ?? []) {
+      if (parseTranslationTrackName(publication.trackName)) {
+        translationTracks.add(publication.trackName);
       }
     }
 
@@ -115,15 +115,18 @@ function createRoutingStore(room: Room, myLang: PreferredLang) {
               ? "audio"
               : null;
         if (!kind) continue;
-        const desired = shouldSubscribe(
-          {
-            ownerIdentity: participant.identity,
-            ownerIsAgent: participant.isAgent,
-            kind,
-            trackName: publication.trackName,
-          },
-          plan.speakers,
-        );
+        const desired =
+          participant.isAgent && participant !== translator
+            ? false
+            : shouldSubscribe(
+                {
+                  ownerIdentity: participant.identity,
+                  ownerIsAgent: participant.isAgent,
+                  kind,
+                  trackName: publication.trackName,
+                },
+                plan.speakers,
+              );
         if (publication.isDesired !== desired) publication.setSubscribed(desired);
         if (kind === "audio" && publication.isSubscribed) {
           subscribedAudio.push({

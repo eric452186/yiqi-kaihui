@@ -108,6 +108,20 @@ export const strings = {
     cameraFailed: "無法開啟鏡頭，請確認鏡頭已接上，且沒有被其他程式使用",
     micDenied: "瀏覽器沒有允許使用麥克風，請到網址列左邊的網站設定改成「允許」",
     cameraDenied: "瀏覽器沒有允許使用鏡頭，請到網址列左邊的網站設定改成「允許」",
+    /** 會議中麥克風／鏡頭被拔掉（階段 5）：改用別的裝置、找不到裝置、接回來後重新開啟。 */
+    mic: {
+      switched: (device: string) =>
+        device ? `麥克風已中斷連線，改用「${device}」` : "麥克風已中斷連線，已改用其他麥克風",
+      missing: "找不到麥克風，接上後會自動開啟",
+      restored: (device: string) =>
+        device ? `麥克風已重新開啟（${device}）` : "麥克風已重新開啟",
+    },
+    camera: {
+      switched: (device: string) =>
+        device ? `鏡頭已中斷連線，改用「${device}」` : "鏡頭已中斷連線，已改用其他鏡頭",
+      missing: "找不到鏡頭，接上後會自動開啟",
+      restored: (device: string) => (device ? `鏡頭已重新開啟（${device}）` : "鏡頭已重新開啟"),
+    },
   },
 
   readyCard: {
