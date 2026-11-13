@@ -1,0 +1,17 @@
+# 用 Vercel CLI 部署網站時不上傳的檔案（Vercel CLI 不看 .gitignore）。
+# Vercel 本身已排除 .git、node_modules、.next、.vercel、.env.local、.env.*.local 等，這裡再補上：
+
+# 翻譯 Agent 部署到 LiveKit Cloud（lk agent deploy），網站用不到；也確保 translator/.env.local 不會上傳
+/translator
+
+# 金鑰檔（再保險一次）
+.env*
+!.env.example
+
+# 測試結果、TypeScript 暫存、Claude Code 設定、規格與參考截圖（建置用不到）
+/test-results
+/playwright-report
+*.tsbuildinfo
+/.claude
+/docs
+/CLAUDE.md
