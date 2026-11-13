@@ -69,7 +69,7 @@ test("A 說中文：B（日文）只聽 AI 譯音並看到日文字幕、C（原
   let aIdentity = "";
   let txA = "";
 
-  await test.step("A 發起會議、開麥克風加入、選「繁體中文」→ 翻譯按鈕變淡藍", async () => {
+  await test.step("A 發起會議、開麥克風加入、選「繁體中文」→ 翻譯按鈕變蜂蜜黃", async () => {
     await a.goto("/");
     await a.getByRole("button", { name: "發起會議" }).click();
     await expect(a).toHaveURL(MEETING_PATH);

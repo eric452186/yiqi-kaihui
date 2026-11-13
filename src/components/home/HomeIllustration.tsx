@@ -1,77 +1,82 @@
-/** 首頁原創插圖：視訊畫面＋兩種語言的對話泡泡＋翻譯符號。 */
+/**
+ * 首頁原創插圖（「墨紙」風格）：墨色的視訊格子、兩種語言的對話框（紙色的「你好」與朱紅的 Hello）、
+ * 中間蜂蜜黃的轉換符號，角落是 logo 的引號。顏色跟著 globals.css 的主題。
+ */
 export function HomeIllustration({ className = "" }: { className?: string }) {
   return (
     <svg
-      viewBox="0 0 248 248"
+      viewBox="0 0 400 320"
       aria-hidden="true"
       className={className}
       xmlns="http://www.w3.org/2000/svg"
     >
-      <defs>
-        <clipPath id="home-tile-clip">
-          <rect x="44" y="78" width="120" height="88" rx="14" />
-        </clipPath>
-      </defs>
-
-      <circle cx="124" cy="124" r="124" fill="#e8f0fe" />
-      <circle cx="58" cy="52" r="5" fill="#a8c7fa" />
-      <circle cx="40" cy="186" r="3.5" fill="#0b57d0" opacity="0.35" />
-      <circle cx="214" cy="104" r="3" fill="#0b57d0" opacity="0.35" />
-
-      {/* 視訊畫面 */}
-      <rect x="44" y="83" width="120" height="88" rx="14" fill="#c9daf8" />
-      <rect x="44" y="78" width="120" height="88" rx="14" fill="#ffffff" />
-      <g clipPath="url(#home-tile-clip)">
-        <rect x="44" y="78" width="120" height="88" fill="#f8fafd" />
-        <path d="M66 166c3-25 18-39 38-39s35 14 38 39z" fill="#0b57d0" />
-        <path d="M95 128h18l-2 9h-14z" fill="#e8b48f" />
-        <circle cx="104" cy="111" r="16" fill="#f1c7a3" />
-        <path
-          d="M87.5 110.5c-1-11.5 6.5-19.5 17-19.5 10.2 0 17.8 7.2 16.6 18.6-5.3-5.2-12.6-7.8-21.4-6.4-5.2.8-9.4 3.4-12.2 7.3z"
-          fill="#3b2a20"
-        />
+      {/* 角落的引號「」 */}
+      <g fill="none" strokeWidth="7" strokeLinecap="round" strokeLinejoin="round" className="stroke-seal">
+        <path d="M16 58V16h42" />
+        <path d="M384 262v42h-42" />
       </g>
 
-      {/* 對話泡泡：中文 */}
-      <path d="M150 84l-10 16 22-12z" fill="#0b57d0" />
-      <rect x="138" y="46" width="80" height="40" rx="20" fill="#0b57d0" />
+      {/* 視訊格子 */}
+      <rect x="40" y="70" width="214" height="156" rx="24" className="fill-ink" />
+      {/* 頭像：蜂蜜黃的圓角方形與笑臉 */}
+      <rect x="112" y="100" width="70" height="70" rx="22" className="fill-honey" />
+      <g className="fill-on-honey">
+        <circle cx="134" cy="128" r="4" />
+        <circle cx="160" cy="128" r="4" />
+      </g>
+      <path
+        d="M132 145c4.5 6 25.5 6 30 0"
+        fill="none"
+        strokeWidth="3.6"
+        strokeLinecap="round"
+        className="stroke-on-honey"
+      />
+      {/* 名字標籤與說話中的聲波 */}
+      <rect x="58" y="194" width="62" height="14" rx="7" className="fill-cream" opacity="0.28" />
+      <g className="fill-honey">
+        <rect x="196" y="194" width="5" height="14" rx="2.5" />
+        <rect x="206" y="188" width="5" height="20" rx="2.5" />
+        <rect x="216" y="191" width="5" height="17" rx="2.5" />
+        <rect x="226" y="197" width="5" height="11" rx="2.5" />
+      </g>
+
+      {/* 對話框：中文 */}
+      <rect x="236" y="30" width="136" height="72" rx="22" strokeWidth="3" className="fill-card stroke-ink" />
+      <path
+        d="M264 102l-18 24 44-24"
+        strokeWidth="3"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        className="fill-card stroke-ink"
+      />
+      <path d="M267 102h20" strokeWidth="4.5" className="stroke-card" />
       <text
-        x="178"
-        y="72"
+        x="304"
+        y="80"
         textAnchor="middle"
-        fontSize="18"
-        fontWeight="500"
-        fill="#ffffff"
+        fontSize="34"
+        fontWeight="900"
+        className="fill-ink font-display"
       >
         你好
       </text>
 
-      {/* 對話泡泡：英文 */}
-      <rect x="140" y="176" width="86" height="38" rx="19" fill="#ffffff" stroke="#a8c7fa" strokeWidth="2" />
-      <text
-        x="183"
-        y="201"
-        textAnchor="middle"
-        fontSize="17"
-        fontWeight="500"
-        fill="#0b57d0"
-      >
+      {/* 轉換符號 */}
+      <g fill="none" strokeWidth="3" strokeLinecap="round" strokeDasharray="1 8" className="stroke-ink">
+        <path d="M312 110v18" />
+        <path d="M312 194v18" />
+      </g>
+      <circle cx="312" cy="160" r="27" strokeWidth="3" className="fill-honey stroke-ink" />
+      <g fill="none" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" className="stroke-on-honey">
+        <path d="M304 149v22M298 165l6 6 6-6" />
+        <path d="M320 171v-22M314 155l6-6 6 6" />
+      </g>
+
+      {/* 對話框：英文 */}
+      <rect x="240" y="218" width="132" height="64" rx="22" className="fill-seal" />
+      <text x="306" y="261" textAnchor="middle" fontSize="30" fontWeight="800" className="fill-on-seal">
         Hello
       </text>
-
-      {/* 翻譯符號 */}
-      <circle cx="194" cy="125" r="19" fill="#a8c7fa" />
-      <g
-        transform="translate(194 125)"
-        fill="none"
-        stroke="#062e6f"
-        strokeWidth="2.4"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        <path d="M-8 -4.5H7M3.5 -8.5L7.5 -4.5L3.5 -0.5" />
-        <path d="M8 4.5H-7M-3.5 0.5L-7.5 4.5L-3.5 8.5" />
-      </g>
     </svg>
   );
 }

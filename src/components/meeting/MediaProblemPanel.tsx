@@ -43,11 +43,11 @@ export function MediaProblemPanel({
       role="alert"
       data-testid="media-problem"
       data-problem={group.problem}
-      className={`flex w-full gap-3 rounded-xl bg-off px-4 py-3 text-left text-on-off ${className}`}
+      className={`flex w-full gap-3 rounded-2xl border border-seal/25 bg-seal-soft px-4 py-3.5 text-left text-on-seal-soft ${className}`}
     >
-      <Icon name="error" className="mt-0.5 text-error" />
-      <div className="min-w-0 text-sm leading-5">
-        <p className="text-base font-medium">{title}</p>
+      <Icon name="alert" className="mt-0.5 text-seal" />
+      <div className="min-w-0 text-sm leading-6">
+        <p className="text-base font-semibold">{title}</p>
         <p className="mt-1">{body}</p>
         {steps.length > 0 && (
           <ol className="mt-1 list-decimal space-y-1 pl-5">

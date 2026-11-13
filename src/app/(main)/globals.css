@@ -1,47 +1,45 @@
 @import "tailwindcss";
 
 /*
- * 新介面的設計基礎（只用在 (main) 底下的頁面；範例原本的頁面在 src/app/session/ 用自己的樣式）。
- * 顏色參考值見 CLAUDE.md「介面規格」與 docs/reference/README.md。
+ * 介面的設計基礎「墨紙」（2026-11-14 改版，規格見 CLAUDE.md「介面規格」）：
+ * 暖色的紙（淺色頁面）與墨（會議室）、朱紅印章色、蜂蜜黃的重點；圓角方形與細框線。
+ * 要換顏色或字型只要改這裡。（static：每個變數都輸出，插圖與 var(--color-…) 也用得到。）
  */
-@theme {
-  --font-sans: var(--font-roboto), var(--font-noto-tc), ui-sans-serif, system-ui, sans-serif;
+@theme static {
+  --font-sans: var(--font-manrope), var(--font-noto-tc), ui-sans-serif, system-ui, sans-serif;
+  /* 標題：襯線體 */
+  --font-display: var(--font-noto-serif-tc), var(--font-noto-tc), ui-serif, Georgia, serif;
+  /* 會議代碼、時間、連結 */
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  /* 淺色頁面：首頁、會前預覽、離開頁 */
-  --color-surface: #ffffff;
-  --color-on-surface: #1f1f1f;
-  --color-on-surface-variant: #444746;
-  --color-outline: #747775;
-  --color-outline-variant: #c4c7c5;
-  --color-preview-off: #202124; /* 會前預覽沒有鏡頭畫面時的底色 */
-  --color-selected-light: #d3e3fd; /* 淺色選單的選中底色 */
+  /* 紙：首頁、會前預覽、離開頁 */
+  --color-paper: #f4efe6;
+  --color-card: #fffcf6;
+  --color-ink: #1c1a17; /* 文字、主要按鈕、會前預覽沒有鏡頭畫面時的底色 */
+  --color-on-ink: #f8f4ec;
+  --color-ink-soft: #5c564c; /* 次要文字 */
+  --color-ink-faint: #8a8377; /* 提示文字、停用 */
+  --color-line: #d8d0c0;
+  --color-line-strong: #b9b0a0;
 
-  /* 會議室：深色 */
-  --color-room: #131314;
-  --color-panel: #1e1f20;
-  --color-control: #333537; /* 一般圓形按鈕 */
-  --color-chip: #2a2d30; /* 膠囊標籤 */
-  --color-menu: #28292a;
-  --color-selected-dark: #444746; /* 深色選單的選中底色 */
-  --color-on-dark: #e3e3e3;
-  --color-on-dark-variant: #c4c7c5;
-  --color-outline-dark: #8e918f;
+  /* 墨：會議室 */
+  --color-room: #141210;
+  --color-panel: #1d1a17; /* 側邊面板、工具列 */
+  --color-raised: #2a2622; /* 按鈕、選單、標籤 */
+  --color-line-dark: #3b362f;
+  --color-cream: #f1eadc; /* 深色背景上的文字；會議室的提示與滑鼠提示文字的底色 */
+  --color-cream-soft: #b5ac9c;
 
-  /* 強調色 */
-  --color-primary: #0b57d0; /* 主按鈕藍 */
-  --color-on-primary: #ffffff;
-  --color-active: #a8c7fa; /* 啟用中（翻譯開啟）淺藍底 */
-  --color-on-active: #062e6f;
-  --color-info: #0842a0; /* 資訊框深藍 */
-  --color-on-info: #d3e3fd;
-  --color-off: #f9dedc; /* 關閉中的麥克風／鏡頭按鈕淺紅底 */
-  --color-on-off: #410e0b;
-  --color-hangup: #dc362e; /* 掛斷紅 */
-  --color-error: #b3261e;
-
-  /* 滑鼠提示文字（Material 3 plain tooltip）：淺色頁面用深色提示；會議室用淺色提示（bg-on-dark） */
-  --color-inverse: #303030;
-  --color-on-inverse: #f2f2f2;
+  /* 重點色 */
+  --color-seal: #cf3f22; /* 朱紅：logo、退出通話 */
+  --color-on-seal: #fffaf3;
+  --color-seal-soft: #f8e1d6; /* 鏡頭／麥克風問題說明的底色 */
+  --color-on-seal-soft: #5a1d0e;
+  --color-honey: #f2c14e; /* 蜂蜜黃：翻譯開啟中、說話亮框、會議室的焦點框 */
+  --color-on-honey: #241c05;
+  --color-off: #4a211a; /* 關閉中的麥克風／鏡頭按鈕 */
+  --color-on-off: #ffb4a1;
+  --color-danger: #b3321a; /* 淺色頁面的錯誤文字 */
 }
 
 @layer base {
@@ -52,7 +50,7 @@
   }
 }
 
-/* Material Design 的「狀態層」：滑過／按下時疊一層目前文字顏色的半透明底 */
+/* 滑過／按下時疊一層目前文字顏色的半透明底 */
 @utility state-layer {
   position: relative;
   isolation: isolate;
@@ -74,20 +72,48 @@
   }
 
   &:active:not(:disabled)::after {
-    opacity: 0.12;
+    opacity: 0.14;
   }
 }
 
-/* 鍵盤操作時的焦點框；深色區塊用 [--focus-ring:var(--color-active)] 改成淺藍 */
+/* 鍵盤操作時的焦點框；會議室用 [--focus-ring:var(--color-honey)] 改成蜂蜜黃 */
 @utility focus-ring {
   &:focus-visible {
-    outline: 2px solid var(--focus-ring, var(--color-primary));
+    outline: 2px solid var(--focus-ring, var(--color-ink));
     outline-offset: 2px;
   }
+}
+
+/* 主要按鈕：墨色方塊加朱紅的位移陰影（像蓋印章），滑過時浮起、按下時壓下 */
+@utility stamp {
+  box-shadow: 4px 4px 0 var(--color-seal);
+  transition:
+    transform 120ms,
+    box-shadow 120ms;
+
+  &:hover:not(:disabled) {
+    transform: translate(-1px, -1px);
+    box-shadow: 5px 5px 0 var(--color-seal);
+  }
+
+  &:active:not(:disabled) {
+    transform: translate(2px, 2px);
+    box-shadow: 2px 2px 0 var(--color-seal);
+  }
+
+  &:disabled {
+    box-shadow: none;
+  }
+}
+
+/* 淺色頁面的底：紙上很淡的點陣 */
+@utility paper-grid {
+  background-image: radial-gradient(rgb(28 26 23 / 0.07) 1px, transparent 1px);
+  background-size: 22px 22px;
 }
 
 /* 細捲軸（字幕區、選單） */
 @utility scrollbar-thin {
   scrollbar-width: thin;
-  scrollbar-color: rgb(255 255 255 / 0.3) transparent;
+  scrollbar-color: rgb(241 234 220 / 0.28) transparent;
 }

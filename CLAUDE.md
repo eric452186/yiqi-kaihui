@@ -1,14 +1,14 @@
 # CLAUDE.md — 譯起開會（多語言視訊會議）
 
 > 本專案的規格與進度都在這份檔案。每次開始工作先讀完；每完成一個階段就更新「進度」。
-> 規格版本：2026-11-10 第 2 版（翻譯語音改用 Gemini 3.5 Live Translate，已與使用者確認）
+> 規格版本：2026-11-10 第 2 版（翻譯語音改用 Gemini 3.5 Live Translate，已與使用者確認）；2026-11-14 介面改版（「墨紙」風格，不再仿照 Google Meet，見「介面規格」）
 
 ## 一句話
-介面仿照 Google Meet 的網頁版視訊會議：每位參與者選一種語言（或「原文」），別人說外語時，就聽到 Gemini 3.5 Live Translate 保留講者語調與音色的 AI 譯音，並看到同步字幕。
+網頁版視訊會議（介面是自己的「墨紙」風格；2026-11-14 以前仿照 Google Meet）：每位參與者選一種語言（或「原文」），別人說外語時，就聽到 Gemini 3.5 Live Translate 保留講者語調與音色的 AI 譯音，並看到同步字幕。
 
 ## 專案基礎
 以 LiveKit 官方範例 livekit-examples/gemini-live-translate（MIT 授權）為底：Next.js 前端＋Python 翻譯 Agent。
-保留它的翻譯核心（Agent 的 router、Gemini session、音訊管線，token API 的 Agent 派送），把前端換成 Meet 風格介面，並依本規格調整。範例的程式碼是第一手參考：改之前先讀懂。
+保留它的翻譯核心（Agent 的 router、Gemini session、音訊管線，token API 的 Agent 派送），把前端換成自己的介面（階段 1–6 是 Meet 風格，2026-11-14 改成「墨紙」風格），並依本規格調整。範例的程式碼是第一手參考：改之前先讀懂。
 
 ## 工作規則（給 Claude Code）
 1. 使用者不會用終端機。所有指令由你執行；需要使用者動手的事（安裝視窗、登入網站、貼金鑰）用一步一步的白話說明。
@@ -26,7 +26,7 @@
 ### 要做
 - 首頁：「發起會議」產生會議代碼（格式 `abc-defg-hij`，小寫英文字母 3-4-3）；輸入代碼或完整連結後「加入」。
 - 會前預覽：鏡頭預覽、麥克風／鏡頭開關、麥克風／喇叭／鏡頭裝置選單、輸入名字（不登入，記在 localStorage）、「立即加入」。
-- 會議室：視訊格子、說話中亮框、靜音圖示、自己的小畫面（右下）、底部列（左：時間｜會議代碼；中：麥克風、鏡頭、翻譯、掛斷；右：會議詳細資料）。翻譯 Agent 不顯示格子。
+- 會議室：視訊格子、說話中亮框、靜音圖示、自己的小畫面（右下）、上方細列（會議代碼、時間）、底部工具列（麥克風、鏡頭、翻譯、掛斷、會議詳細資料）。翻譯 Agent 不顯示格子。
 - 「你的會議已準備就緒」卡片（只給發起會議的人看，含連結與複製）；會議詳細資料面板（連結與複製）。
 - 離開頁：「你已離開會議」、「重新加入」、「返回主畫面」。
 - 語音翻譯面板：「你偏好的語言」＝原文或一種語言；每人自己選，沒有主持人。
@@ -84,7 +84,7 @@ lang 值＝Live Translate 的 BCP-47 代碼；前端與 Agent 兩邊清單必須
 - 前端：Next.js 16（App Router）、React 19、TypeScript；新介面用 Tailwind CSS 4；`livekit-client`、`@livekit/components-react`（用 hooks，自己做介面）、`livekit-server-sdk`（token 與 Agent 派送）。Node.js 26 LTS；pnpm（照範例）。
 - 翻譯 Agent（`translator/`）：Python 3.11+、uv、livekit-agents（照範例版本）；以 v1beta BidiGenerateContent WebSocket 連 Gemini（照範例）；模型代碼由 `GEMINI_MODEL` 設定，預設 `gemini-3.5-live-translate-preview`。
 - 音訊：講者聲音 16kHz PCM 進、24kHz 譯音出，發布成 `tx:<講者 identity>:<lang>` 音軌；講者有聲音時才把音訊送給 Gemini（開頭多送一小段；說完後繼續送到 Gemini 把這段譯音講完，才通知 Gemini 這段結束），之後安靜時不送，省額度與費用（階段 5，2026-11-11 與使用者確認：長測 6 組同時翻譯會碰到免費額度的每分鐘上限；同日親自驗收後改成等譯音講完才停，原因見「已確認的細節」）；字幕走 `lk.translation` 文字串流（attributes：`target_lang`、`source_identity`、`final`（一句話結束：句尾的句號／問號／驚嘆號，或講者停頓）、`source_lang`（原文語言 Z，見「語言規則」））。
-- 部署：網站放 Vercel（Hobby 免費方案）；Agent 放 LiveKit Cloud Agents（`lk agent create` / `lk agent deploy`）。
+- 部署：網站放 Vercel（Hobby 免費方案）；Agent 放 LiveKit Cloud Agents（`lk agent create` / `lk agent deploy`）。階段 6（2026-11-12）上線：正式網址 **https://yiqi-kaihui.vercel.app**（Vercel 專案 `yiqi-kaihui`）；翻譯 Agent `CA_2M4y27Dpuzs2`（LiveKit 專案 `shixunhuiyifanyixitong`，地區 ap-south＝印度孟買）。改版方法見「常用指令」，細節見「已確認的細節」的「部署上線」。
 - 瀏覽器：翻譯在雲端進行，桌機與手機的主流瀏覽器都能聽到譯音。
 
 資料流：
@@ -117,44 +117,62 @@ GEMINI_API_KEY=
 ```
 階段 5 起，Agent 每 2 秒重讀一次 `translator/.env.local` 的 `GEMINI_API_KEY`／`GEMINI_MODEL`，改了就用新設定重新連 Gemini（不用重開 Agent）；部署到 LiveKit Cloud 時沒有這個檔，改用 secrets（環境變數）。
 
+正式環境（階段 6）：網站的 3 個 LiveKit 變數存在 Vercel 專案的環境變數（類型 Secret、Production＋Preview，值看不到）；雲端 Agent 的 `GEMINI_API_KEY` 存在 LiveKit Cloud 的 agent secrets（`lk agent create --secrets-file .env.local` 時上傳；LiveKit 的 3 個變數由 LiveKit Cloud 自動提供，不能設成 secrets）。**改本機的 `.env.local` 不會影響正式網站與雲端 Agent**（雲端 Agent 不會重讀檔案）：換 Gemini 金鑰要 `cd translator && lk agent update-secrets --secrets-file .env.local`（Agent 會滾動重啟）；要改模型就在 secrets 加 `GEMINI_MODEL`；換 LiveKit 金鑰要更新 Vercel 的環境變數（`vercel env update`）再重新部署網站，雲端 Agent 不用改。
+
 ### 常用指令
 在專案根目錄執行（階段 0 實測確認，2026-11-10）：
 
-| 用途 | 指令 | 最近結果（階段 5，2026-11-11） |
+| 用途 | 指令 | 最近結果 |
 |---|---|---|
 | 安裝兩邊套件、建立 .env.local 範本 | `pnpm run setup`（已有的 .env.local 不會被覆蓋） | 正常（階段 0）；livekit-client 的修正檔由 pnpm 自動套用（`pnpm-workspace.yaml`） |
 | 同時跑網站＋翻譯 Agent | `pnpm run dev`（http://localhost:3000；Code 分頁預覽用 `.claude/launch.json` 的 `dev`） | 正常 |
-| 只跑網站／只跑 Agent | `pnpm run dev:web`／`pnpm run dev:agent` | — |
-| **前端全部測試**（單元測試＋建置＋金鑰外洩檢查＋全部端對端測試） | `pnpm test:web` | 283 passed、建置通過、沒有外洩、15 passed（約 7 分鐘；commit 6f5e55e 時。之後的補強只重跑單元測試、建置、金鑰檢查，以及翻譯、關鏡頭兩個端對端測試） |
-| **Agent 全部測試**（ruff check＋ruff format --check＋pytest） | `pnpm test:agent`（或 `cd translator && uv run pytest`） | 0 個錯誤、已排版、196 passed |
+| 只跑網站／只跑 Agent | `pnpm run dev:web`（Code 分頁預覽用 `.claude/launch.json` 的 `web`：只開網站、不開本機 Agent，看畫面用這個）／`pnpm run dev:agent` | 只跑網站：正常（2026-11-14） |
+| **前端全部測試**（單元測試＋建置＋金鑰外洩檢查＋全部端對端測試） | `pnpm test:web` | 階段 6 部署前（2026-11-12）：283 passed、建置通過、沒有外洩、15 passed（6.3 分鐘）；介面改版部署前（2026-11-14，分段跑，見「介面改版」的部署紀錄）：283 passed、建置通過、沒有外洩、15 passed |
+| **Agent 全部測試**（ruff check＋ruff format --check＋pytest） | `pnpm test:agent`（或 `cd translator && uv run pytest`） | 階段 6 部署前：0 個錯誤、已排版、196 passed |
 | 前端單元測試（Vitest，只測 `src/**/*.test.ts` 的純函式） | `pnpm test` | 283 passed |
-| 端對端測試（Playwright＋本機 Chrome 假鏡頭／假麥克風，`tests/e2e`；連真的 LiveKit Cloud、本機 Agent 與 Gemini，網站沒在跑時自動 `pnpm run dev`） | `pnpm test:e2e` | 15 passed（約 7 分鐘） |
-| 金鑰外洩檢查（兩個 .env.local 的值＋常見格式；git 檔案、完整歷史、`.next/static`；要先 build） | `pnpm check:secrets` | 沒有找到（164 個檔案、15 個 commit、136 個前端檔案） |
+| 端對端測試（Playwright＋本機 Chrome 假鏡頭／假麥克風，`tests/e2e`；連真的 LiveKit Cloud、本機 Agent 與 Gemini，網站沒在跑時自動 `pnpm run dev`） | `pnpm test:e2e` | 15 passed（6.3 分鐘，階段 6） |
+| 金鑰外洩檢查（兩個 .env.local 的值＋常見格式；git 檔案、完整歷史、`.next/static`；要先 build） | `pnpm check:secrets` | 沒有找到（階段 6 部署前：164 個檔案、17 個 commit、136 個前端檔案） |
 | 金鑰錯誤驗收（會暫時改動 `translator/.env.local`：備份→加一個字→還原並比對） | `pnpm test:bad-key` | 1 passed（約 1 分鐘；講者關鏡頭，翻譯進行中改錯、靜音後改錯再開麥克風兩種順序） |
 | 30 分鐘長測（自己啟動網站＋Agent，先停掉 `pnpm run dev`；`LONG_TEST_MINUTES=5` 可試跑） | `pnpm test:long` | 付費層（2026-11-11）：四項都通過（說話時最久 2.8 秒沒有譯音、0 次額度錯誤），約 NT$71（見 `docs/long-test-report.md`）；免費層會有額度造成的中斷。第二次親自驗收的修正之後跑 12 分鐘（`LONG_TEST_MINUTES=12`）：四項都通過（最久 1.0 秒、6 次換線都在停頓時完成），約 NT$31。不到 30 分鐘的報告寫在 `test-results/long/`（不進 git），不會蓋掉 `docs/` 那份 |
 | 建置網站 | `pnpm run build` | 通過 |
 | 網站 lint／型別 | `pnpm run lint`／`pnpm exec tsc --noEmit` | 0 個錯誤 |
 | Agent lint／排版 | `cd translator && uv run ruff check`／`uv run ruff format` | 0 個錯誤／已排版（全形標點那幾行用 `# noqa: RUF001`，見階段 4） |
-| 部署 Agent（階段 6） | `cd translator && lk agent create --secrets-file .env.local .`（第一次），之後 `lk agent deploy` | 尚未執行 |
+| **重新部署網站**（Vercel；專案記在 `.vercel/`，不進 git） | `npx --yes vercel@65.14.0 deploy --prod --yes`（先跑 `pnpm test:web`） | 階段 6：約 2 分鐘（上傳 115 個檔案、Vercel 建置約 1 分鐘）→ https://yiqi-kaihui.vercel.app；2026-11-14 介面改版：116 個檔案，正常 |
+| 只看會上傳哪些檔案（不部署） | `npx --yes vercel@65.14.0 deploy --dry`（加 `--json` 有完整清單） | 115 個檔案、1.6 MB；`.env.local`、`translator/` 等不上傳（`.vercelignore`） |
+| **重新部署 Agent**（LiveKit Cloud；專案與 Agent ID 記在 `translator/livekit.toml`） | `cd translator && lk agent deploy`（先跑 `pnpm test:agent`） | 第一次是 `lk agent create --project shixunhuiyifanyixitong --region ap-south --secrets-file .env.local --yes .`（階段 6，建置約 2 分鐘） |
+| 雲端 Agent 的狀態／紀錄 | `cd translator && lk agent status`／`lk agent logs`（紀錄會一直跟著印，要自己停）；`lk agent secrets` 只列名稱 | 階段 6：Running、ap-south；secrets 只有 `GEMINI_API_KEY` |
+| 換雲端 Agent 的 Gemini 金鑰 | `cd translator && lk agent update-secrets --secrets-file .env.local`（Agent 滾動重啟） | 尚未執行 |
+| 換 Vercel 上的 LiveKit 變數 | `vercel env update <名稱> --environment production --yes`（值從 stdin 給，不要寫在指令裡），再重新部署網站 | 階段 6 用 `vercel env add … --sensitive` 建立 |
+| 在另一台電腦第一次部署網站 | `npx --yes vercel@65.14.0 login`，再 `npx --yes vercel@65.14.0 link --yes --project yiqi-kaihui --scope julian-f2c3` | `link` 會在根目錄 `.env.local` 加一行 `VERCEL_OIDC_TOKEN`（網站用不到，刪掉） |
 
 注意：Next.js 16 同一個資料夾只能有一個 `next dev`（鎖檔 `.next/dev/lock`）；開新的開發伺服器前要先停掉舊的（例如前一個對話留下的）。`next build` 可以和 `next dev` 同時跑。
 
+注意（階段 6 起）：本機的 Agent（`pnpm run dev`、`pnpm run dev:agent`、測試自動啟動的）開著時，**正式網站的新會議也會派給本機的 Agent**（和雲端 Agent 同名，LiveKit 優先派給同地區的本機，見「部署上線」）；用完就停掉。
+
 ## 介面規格
-- 參考截圖在 `docs/reference/`（README.md 有每張說明）。版面、間距、圓角、顏色、按鈕位置盡量接近截圖。
-- 品牌限制：不使用 Google、Google Meet 的名稱、logo、四色標誌、官方標語與插圖。產品名「譯起開會」（暫定，可改）、logo 與插圖自己設計（簡單 SVG）、標語自己寫。
-- 字型：Roboto＋Noto Sans TC（next/font）；圖示：Material Symbols Outlined。範例原本的字型與頁面在階段 2 結束時移除。
-- 顏色參考值：會議室背景約 #131314、側邊面板約 #1e1f20、一般圓形按鈕約 #333537、膠囊標籤約 #2a2d30、主按鈕藍約 #0b57d0、啟用中（翻譯開啟）淺藍底約 #a8c7fa、資訊框深藍約 #0842a0、關閉中的麥克風／鏡頭按鈕淺紅底約 #f9dedc、掛斷紅約 #dc362e、首頁與預覽頁白底。
+（2026-11-14 改版，使用者要求：原本的介面太像 Google，整個換成另一種風格；**只換介面外觀與版面，功能、介面文字、流程、測試用的屬性都不變**。原本仿照的截圖還在 `docs/reference/`，現在只當「有哪些功能」的對照，不再是外觀目標。）
+
+- 風格「墨紙」：暖色的紙（淺色頁面）與墨（會議室），朱紅印章色當品牌色，蜂蜜黃當「進行中」的重點色。形狀用圓角方形與細框線，不用圓形按鈕、膠囊按鈕與層層陰影；主要按鈕是墨色方塊加朱紅的位移陰影（像蓋印章，按下去會壓下）。
+- 品牌限制：不使用 Google、Google Meet 的名稱、logo、四色標誌、官方標語與插圖；也不用 Material Design 的元件樣式、Roboto 字型與 Material Symbols 圖示。產品名「譯起開會」（暫定，可改）；logo＝朱紅印章裡的引號「」與聲波（`src/components/ui/Logo.tsx`、`src/app/icon.svg`、`favicon.ico`；2026-11-14 使用者逐頁要求拿掉後，畫面上已經沒有任何地方顯示 logo 與產品名，只剩瀏覽器分頁的小圖示與分頁標題，`Logo.tsx` 的元件目前沒有畫面在用）；插圖自己畫（SVG）、標語自己寫。
+- 字型（next/font，建置時下載、和網站一起提供，瀏覽器不會連到 Google）：標題 Noto Serif TC（`font-display`）；內文 Manrope＋Noto Sans TC（`font-sans`）；會議代碼、時間、連結 JetBrains Mono（`font-mono`）。
+- 圖示：自己畫的線條圖示，直接寫在頁面裡的 SVG（`src/components/ui/Icon.tsx`），不載入任何圖示字型。
+- 顏色（`src/app/(main)/globals.css` 的 `@theme`，改顏色只要改這裡）：
+  - 紙（淺色頁面）：背景 #f4efe6、卡片 #fffcf6、墨色文字與主要按鈕 #1c1a17、次要文字 #5c564c、框線 #d8d0c0。
+  - 墨（會議室）：背景 #141210、面板與工具列 #1d1a17、按鈕 #2a2622、框線 #3b362f、文字 #f1eadc、次要文字 #b5ac9c。
+  - 重點色：朱紅 #cf3f22（logo、「退出通話」）、蜂蜜黃 #f2c14e（翻譯開啟中、說話亮框、「翻譯自Z」圖示、會議室的鍵盤焦點框）、關閉中的麥克風／鏡頭按鈕深紅底 #4a211a（圖示 #ffb4a1）、錯誤文字 #b3321a、問題說明的淺朱底 #f8e1d6。
 - 畫面清單：
-  - 首頁 `/`：上方 logo＋名稱與目前時間；大標題、副標；藍色「發起會議」（不做下拉選單）；「輸入會議代碼或連結」欄位＋「加入」（空白時停用）；原創插圖。
-  - 會前預覽 `/[code]`（尚未加入時）：左邊預覽（名字在左上、麥克風／鏡頭圓鈕在下方中間）、下方三個裝置選單；右邊「準備好加入了嗎？」、名字欄位、藍色「立即加入」。
-  - 會議室 `/[code]`（加入後）：深色背景；1 位遠端參與者時大畫面＋自己的小畫面在右下，多人時格子排列；名字在格子左下；說話時亮框（LiveKit 判斷他正在說話，或我正在聽的他的 AI 譯音現在有聲音）；靜音圖示。
-  - 底部列：左「下午4:01｜abc-defg-hij」；中：麥克風、鏡頭（關閉時淺紅底）、翻譯（啟用時淺藍底）、掛斷（紅色膠囊）；右：會議詳細資料。
-  - 語音翻譯面板（右側）：標題列（標題「語音翻譯」、Beta 標籤、關閉）、原創插圖、「你偏好的語言」外框下拉（原文＋支援語言）、耳機提示、「翻譯會導致對話延遲」。
-  - 字幕區（lang ≠ none 時）：視訊區上縮，底部字幕區；每段＝頭像（名字首字＋顏色）、名字列（灰色小字）、字幕（白色大字）；同一句分段到達時接在同一行，final 後換新一段；最多顯示最近 3 段，自動捲動。
-  - 講者標籤：格子右上膠囊「翻譯自Z」或「無法翻譯」。
-  - 你的會議已準備就緒：左下白色卡片，標題、說明、連結＋複製、關閉。
-  - 離開頁：「你已離開會議」、「重新加入」、「返回主畫面」。
-- 除錯面板：只有網址加 `?debug=1` 才顯示（開發用，不算功能）。
+  - 每一頁右上角都有目前時間（2026-11-14 使用者要求）：首頁、會前預覽、離開頁、找不到會議頁是同一個小方塊、同一個位置（時間・日期・星期，`src/components/home/HomeClock.tsx`，手機寬度不顯示）；會議室是上方細列右邊的時間（只有時間，沒改）。
+  - 首頁 `/`：畫面正中間只有「發起會議」（墨色方塊，不做下拉選單）與下面一列「輸入會議代碼或連結」欄位＋「加入」（空白時停用）；右上角是目前時間（手機寬度不顯示）。沒有 logo、產品名、大標題、副標、插圖（2026-11-14 使用者要求拿掉）。
+  - 會前預覽 `/[code]`（尚未加入時）：左邊預覽（名字在左下、麥克風／鏡頭方形按鈕在右下）；右邊「準備好加入了嗎？」、名字欄位、三個裝置選單（直排）、「立即加入」。左上角沒有 logo（2026-11-14 使用者要求拿掉），右上角是目前時間。
+  - 會議室 `/[code]`（加入後）：深色背景；上方細列（左邊會議代碼、右邊時間；沒有 logo 與產品名，2026-11-14 使用者要求拿掉）；1 位遠端參與者時大畫面＋自己的小畫面在右下，多人時格子排列；名字在格子左下的小標籤；說話時蜂蜜黃亮框（LiveKit 判斷他正在說話，或我正在聽的他的 AI 譯音現在有聲音）；靜音圖示在格子右上。
+  - 工具列：底部置中的浮動工具列，由左到右：麥克風、鏡頭（關閉時深紅底）、翻譯（啟用時蜂蜜黃底）、退出通話（朱紅，圖示＋文字）、會議詳細資料。（鍵盤 Tab 的順序也是這樣；`<footer>` 元素。）
+  - 語音翻譯面板（右側整條的抽屜，窄螢幕時蓋在畫面上）：標題列（標題「語音翻譯」、關閉）、「用你偏好的語言收聽」、「你偏好的語言」下拉（原文＋支援語言）、耳機提示、「翻譯會導致對話延遲」。沒有 Beta 標籤與插圖（2026-11-14 使用者要求拿掉）。會議詳細資料面板同樣式。
+  - 字幕區（lang ≠ none 時）：視訊區上縮，底部字幕區；每段＝頭像（名字首字＋顏色，圓角方形）、名字列（小字）、字幕（大字）；最新的一段左邊有蜂蜜黃的線，較舊的變淡；同一句分段到達時接在同一行，final 後換新一段；最多顯示最近 3 段，自動捲動。
+  - 講者標籤：格子右上的小標籤「翻譯自Z」或「無法翻譯」。
+  - 你的會議已準備就緒：會議室左上（上方細列下面）的紙色卡片，標題、說明、連結＋複製、關閉。
+  - 提示（重新連線、裝置問題…）：工具列上方置中的紙色小方塊；字幕區開著時在字幕區上方。
+  - 離開頁、找不到會議頁：置中的紙色卡片；離開頁有「你已離開會議」、「重新加入」、「返回主畫面」。右上角是目前時間。兩頁的卡片上都沒有 logo（2026-11-14 使用者要求拿掉）。
+- 除錯面板：只有網址加 `?debug=1` 才顯示（開發用，不算功能）；在會議室左上、上方細列下面。
 
 ## 參考文件（寫程式前先讀）
 - Gemini Live Translate：https://aistudio.google.com/docs/live-api/live-translate
@@ -218,7 +236,7 @@ GEMINI_API_KEY=
 - 實測（headless Chrome＋macOS 合成中文語音，zh→ja）：Gemini setup 約 0.2 秒完成；開始說話後約 3–6 秒出現第一段日文字幕與譯音；聽者只訂閱 1 條音軌（tx），沒有訂閱原聲。
 
 ### LiveKit 專案
-- LiveKit Cloud 專案目前沒有已部署的 Agent（`lk agent list`：No agents found），派送都會到本機 `pnpm run dev` 的 Agent；本機 Agent 連到的區域是 Japan。階段 6 部署後雲端與本機 Agent 同名，開發時要留意派送到哪一個。
+- 階段 6 以前 LiveKit Cloud 專案沒有已部署的 Agent（`lk agent list`：No agents found），派送都到本機 `pnpm run dev` 的 Agent；本機 Agent 連到的區域是 Japan。階段 6 起雲端有同名的 Agent（`gemini-translator`，worker 在 India South）；兩個都在線時 LiveKit 派給本機（實測 8 次都是，見「部署上線」）。
 
 ### 新介面（階段 1，2026-11-10）
 - 新增套件：tailwindcss 4.3.5、@tailwindcss/postcss 4.3.5（`postcss.config.mjs`）、vitest 5.1.0（`vitest.config.mts`，`@/` 指向 src）；@types/node 從 ^20 升到 26.6.6（配合 Node 26，也是 Vitest 的需求）。
@@ -485,9 +503,69 @@ GEMINI_API_KEY=
 - 花費：12 分鐘長測約 NT$31、3 分鐘長測約 NT$8、直接連 Gemini 的小實驗（4 條連線）約 NT$5、最後重跑的兩個端對端測試約 NT$3，合計約 NT$47（加上這一輪修正之前的 NT$35–40，這個對話共約 NT$85）。
 - **使用者親自重測（2026-11-11 23:18–23:22，三個 Chrome 視窗、真人麥克風；講者選繁體中文，聽者英文、韓文）：回報都正常。** Agent 紀錄對得上：兩組翻譯的延遲約 2.2–2.3 秒、沒有任何「translation paused」；翻譯進行中把金鑰改錯，0.2 秒內撤下兩條譯音，改回後不到 1 秒重新發布；講者靜音超過 10 秒後改錯金鑰、再開麥克風，兩組翻譯都開不起來（照備援改播原聲），改回後不到 1 秒恢復。測完金鑰是對的（最後一次改動後譯音有發布）。這次只測了約 4 分鐘。
 
+### 部署上線（階段 6，2026-11-12）
+- **官方文件（2026-11-12 讀）**：
+  - LiveKit（`lk docs get-page /deploy/agents/...`）：`lk agent create` 註冊 Agent、寫 `livekit.toml`、上傳程式、在 LiveKit Cloud 用我們的 Dockerfile 建置，再部署到 production；之後 `lk agent deploy` 是滾動更新（新版通過健康檢查才接新會議，舊版最多留 1 小時把進行中的會議做完）。`--region` 在非互動模式必填；**可部署的地區只有 `us-east`（美國維吉尼亞）、`eu-central`（德國法蘭克福）、`ap-south`（印度孟買）**，建立後不能改。`--secrets-file` 的值全部加密上傳，**除了 LiveKit 的 3 個變數**（LiveKit Cloud 自動提供、不能設）；`lk agent secrets` 只看得到名稱；`update-secrets` 會滾動重啟。上傳的建置內容排除 `.env`、`.env.*` 和 `.dockerignore`／`.gitignore` 列的檔案（lk 2.19.4 用的 server-sdk-go v2.19.0 `pkg/cloudagents/upload.go` 的 `defaultExcludePatterns` 也寫死 `**/.env`、`**/.env.*`）。建置上限 10 分鐘、上傳 1 GB。
+  - LiveKit 免費 Build 方案：所有會議結束後 Agent 可能被關掉，下一場會議要 **10–20 秒冷啟動**才進房（付費方案的 production 一直開著）；同時最多 5 個 Agent session；每月 Agent 1,000 分鐘（Agent 連在會議裡的時間）、WebRTC 參與者 5,000 分鐘、下載 50 GB；**用完就停**（新的請求失敗、不收費），每月 1 號重算，同一個使用者的所有免費專案共用；不能用非 production 的 deployment（Ship 起）和 instant rollback（付費）。價格頁（livekit.com/pricing）：Ship 每月 50 美元起（Agent 5,000 分鐘、超過每分鐘 0.01 美元、同時 20 個），Scale 500 美元起。
+  - Vercel（`vercel.com/docs/....md`）：CLI 上傳**不看 `.gitignore`**，預設只排除 `.git`、`node_modules`、`.next`、`.vercel`、`.env.local`、`.env.*.local`、`.venv` 等，其他要寫 `.vercelignore`；`vercel login` 是 OAuth device flow；pnpm 版本看 lockfile（v9 → pnpm 9 或 10）；新專案預設 Node.js 26.x；Hobby 只限個人非商業用途，每月 100 GB 流量、100 萬次函式呼叫、4 小時 Active CPU、每天 100 次部署，超過要等 30 天；預設部署保護（Standard Protection）：正式網域公開，每次部署的專屬網址要登入 Vercel。
+- **LiveKit CLI**：Homebrew 的 lk 2.19.3 → `brew upgrade livekit-cli` 升到 2.19.4（官方部署文件要求最新版；不需要 sudo）。`~/.livekit/cli-config.yaml` 原本就有專案 `shixunhuiyifanyixitong`（預設，和兩個 .env.local 同一個 LiveKit 專案）與 `meet-translate`（另一個專案，沒有 Agent），所以不用 `lk cloud auth` 重新登入。
+- **翻譯 Agent**：`cd translator && lk agent create --project shixunhuiyifanyixitong --region ap-south --secrets-file .env.local --yes .` → Agent ID `CA_2M4y27Dpuzs2`，寫出 `translator/livekit.toml`（專案 subdomain＋Agent ID，不是金鑰，進 git，之後 `lk agent deploy` 用）。用既有的 Dockerfile（偵測為 python.uv、Python 3.13）和 `.dockerignore`；secrets 只有 `GEMINI_API_KEY`（`GEMINI_MODEL` 沒設 → 預設模型）。建置約 2 分鐘。建置紀錄有一行提醒：範例 Dockerfile 的 `uv run src/agent.py download-files` 已不建議使用（改用 `python -m livekit.agents download-files`）；我們沒有要下載的模型檔，不影響，Dockerfile 沒改。每個版本自動記 git commit／branch（工作區有沒 commit 的變更時另記 tree hash）。
+  - 雲端 worker 註冊在 **India South**（agent_name `gemini-translator`）；容器裡沒有 `.env.local`，Gemini 金鑰從環境變數讀（`config.py` 的規則）。每 60 秒的 agent status 照常（rss 約 220 MB、parent 約 107 MB）。
+  - `lk agent status`：Running、ap-south、CPU 上限 2、記憶體 4 GB；replicas 剛部署完 0/1/1，有會議時 1/1/1。
+- **網站**：
+  - Vercel CLI 用 `npx --yes vercel@65.14.0`（2026-11-09 版，固定版本）。`vercel login`：CLI 印出 `https://vercel.com/oauth/device?user_code=XXXX-XXXX`，使用者在瀏覽器登入 Vercel、確認代碼和這台電腦的地點後按 Allow。帳號 scope `julian-f2c3`（Hobby）。帳號裡原本有一個 5 天前的專案 `meet-translate`（https://meet-translate-neon.vercel.app，應該是之前部署的官方範例），沒有動它。
+  - `vercel link --yes --project yiqi-kaihui --scope julian-f2c3`：建立專案、偵測到 Next.js，寫 `.vercel/project.json`（`.gitignore` 已排除）。**它還會在根目錄 `.env.local` 加上一行註解和 `VERCEL_OIDC_TOKEN`**（Vercel OIDC 的短期權杖，網站用不到）→ 已刪掉，檔案還原成原本的 3 個變數（大小和原本一樣）。
+  - 環境變數：用暫存腳本從根目錄 `.env.local` 讀值，經 stdin 傳給 `vercel env add <名稱> --environment production,preview --sensitive --yes --force`（值不出現在指令、畫面、log）；`vercel env ls`：3 個都是 Secret（Hidden）、Production＋Preview。
+  - `.vercelignore`（新增）：排除 `/translator`（含 `translator/.env.local`）、`.env*`（留 `.env.example`）、`/test-results`、`/playwright-report`、`*.tsbuildinfo`、`/.claude`、`/docs`、`/CLAUDE.md`。`vercel deploy --dry --json`：115 個檔案、1.6 MB，ignored 有 `.env.local`、`translator` 等；部署後用 Vercel API（`vercel api /v6/deployments/<id>/files`）看實際上傳的檔案：只有 `.env.example`，沒有 `translator/`。
+  - `vercel deploy --prod --yes`：Vercel 自己用了 pnpm 10.18.0（「Detected `pnpm-lock.yaml` version 9 generated by pnpm@10.x from package.json#packageManager」，修正檔照常套用）、Node 26.x、Next.js 16.3.8；`next.config.ts` 的 `output: "standalone"` 沒有影響；建置約 1 分鐘。不用 `vercel.json`、沒改 `package.json`。
+  - 網址：正式網域 **https://yiqi-kaihui.vercel.app** 公開（200）；每次部署的專屬網址（`yiqi-kaihui-<亂碼>-julian-f2c3.vercel.app`）被部署保護擋住（302 到 Vercel 登入）→ **分享時只用正式網址**。API：`GET /api/token` 405、內容錯誤 400、`POST /api/translator` 沒帶 token 401。
+- **正式網址的自動檢查**（暫存腳本 `prod-smoke.mjs`：用專案的 `@playwright/test` 驅動本機 Chrome＋假裝置，沒有進專案；檢查時本機沒有開 Agent）：A（繁體中文，假麥克風播放 macOS `say -v Meijia` 的中文）發起會議，B（日文，不開麥克風，`?debug=1`）加入：
+  - token API 200；A 進會議後 3.7 秒 Agent 已在房間（剛部署完 worker 還開著，不是冷啟動）。
+  - B 只訂閱 `tx:A:ja`；A 開口後約 8 秒（B 加入後約 4 秒）聽到 AI 譯音、同時出現日文字幕（「まず、このシーズンの売上データを見てください。」等），名字列「說中文的小美（原文語言：中文）」、標籤「翻譯自中文」；雲端 Agent 紀錄 latency_p50 3.43 秒；網頁 console 沒有錯誤。
+  - 用 LiveKit API 把 Agent 移出：B 立刻改聽原聲＋「無法翻譯」；約 14 秒後兩個網頁都呼叫 Vercel 上的 `/api/translator`（202），Agent 回到房間，約 16 秒切回譯音、17 秒聽到聲音。
+  - **兩個網頁在 0.1 秒內同時請求叫回 Agent，伺服器派了兩次**（「30 秒內派過」的檢查在兩個同時的請求之間來不及生效），雲端收到兩個工作；後到的那個照重複 Agent 檢查自己離開（log「another translator agent … leaving」），聽者沒有受影響。網頁每人隨機延遲 0–3 秒才請求，這次剛好很接近。
+  - Gemini 費用約 NT$2。
+- **本機 Agent 和雲端 Agent 同時在線時的派送**（暫存腳本 `dispatch-test.mjs`，不花 Gemini）：開 `pnpm run dev:agent`（本機 worker 註冊在 Japan），用 LiveKit API 建 8 個空房間、各派送一次 `gemini-translator` → **8 次全部派給本機**，雲端（India South）0 次。看起來 LiveKit 先派給和房間同地區的 worker：台灣的會議（房間在 Japan）在本機 Agent 開著時都會交給本機。
+
+### 介面改版「墨紙」（2026-11-14）
+使用者要求：介面太像 Google，整個換成另一種風格，而且只能動介面。風格由 Claude 決定（使用者只說「換成另一種」），規格在「介面規格」。
+
+- **只改外觀與版面**：介面文字（`src/lib/strings.ts`）、所有邏輯（聽音規則、字幕、連線、API、翻譯 Agent）都沒動；`src/lib` 只改了 `avatar.ts` 的頭像色盤（8 個顏色，單元測試不用改）。之前各階段筆記裡的舊樣式名稱（`bg-primary`、`bg-active`、`bg-off`、`text-on-dark`…）、Material Symbols 的 `ICON_NAMES`／`ICON_FONT_URL`、Roboto、Material 樣式的 tooltip 都已經不存在，以這一節與 `globals.css` 為準。
+- **測試靠的東西都保留**：`data-testid`、`data-state`、`data-variant`、`data-speaking`、`data-participant-name`…、每個按鈕的 `aria-label`、元素角色（工具列是 `<footer>`、側邊面板是 `<aside aria-labelledby>`、準備就緒卡片與字幕區是 `<section>`）、字幕名字列 `caption-speaker` 的文字（頭像放在它外面）、提示方塊裡只有文字、鍵盤 Tab 順序（麥克風→鏡頭→語音翻譯→退出通話→會議詳細資料；面板打開後第一個是關閉鈕、再來是語言選單）。端對端測試只改了一個顏色常數（`tests/e2e/meeting.spec.ts` 的 `OFF_RED`＝關閉中的麥克風／鏡頭按鈕底色，現在是 `rgb(74, 33, 26)`）和三處說明文字。
+- **改的檔案**（都在 `src/app/(main)/`、`src/components/`）：
+  | 檔案 | 改了什麼 |
+  |---|---|
+  | `globals.css` | 新的主題（`@theme static`：字型、紙／墨／朱紅／蜂蜜黃的顏色），工具類別 `state-layer`、`focus-ring`（預設墨色，會議室用 `[--focus-ring:var(--color-honey)]`）、`stamp`（主要按鈕的朱紅位移陰影）、`paper-grid`（淺色頁面很淡的點陣）、`scrollbar-thin` |
+  | `layout.tsx` | next/font 換成 Manrope、JetBrains Mono、Noto Sans TC、Noto Serif TC；拿掉 Google Fonts 圖示字型的 `<link>` |
+  | `ui/Icon.tsx` | 自己畫的 SVG 線條圖示（`mic`、`camera`、`speaker`、`translate`、`leave`、`info`、`alert`、`close`、`copy`、`check`、`headphones`、`globe`、`link`、`arrow-right`、`chevron-down`）；`mic-off`、`camera-off` 是原圖示加斜線（用 SVG 遮罩在斜線兩側留空隙，遮罩名稱用 `useId`） |
+  | `ui/Logo.tsx`、`src/app/icon.svg`、`favicon.ico` | 新 logo（朱紅印章＋引號「」＋聲波）；`favicon.ico` 用暫存腳本把 `icon.svg` 轉成 16／32／48 像素（本機 Chrome 截圖後包成 ICO），改 logo 時三個要一起改 |
+  | `ui/Tooltip.tsx`、`ui/Avatar.tsx`、`ui/Dropdown.tsx` | 提示改成圓角小方塊；頭像改成圓角方形；選單選項高度 44px（`OPTION_HEIGHT`／`MENU_CHROME` 要和選項的 `h-11`、選單的 `p-1.5` 一致） |
+  | `page.tsx`、`home/*` | 首頁只剩正中間的「發起會議」與代碼欄位、右上角的時間（一開始做的是左右兩欄＋插圖，同一天使用者看過後要求把 logo、大標題、副標、插圖與說明都拿掉）。時間那一列用絕對定位浮在上面，內容才會在整個畫面的正中間。`home/HomeIllustration.tsx` 與 `strings.ts` 的 `home.title`／`subtitle`／`featureTitle`／`featureBody` 現在沒有畫面在用，先留著（想加回來時不用重做）；`HomeClock` 還不知道時間時不顯示 |
+  | `[code]/not-found.tsx`、`meeting/LeftMeeting.tsx` | 置中的紙色卡片；右上角的時間用絕對定位浮在上面，不影響卡片置中。離開頁與找不到會議頁卡片上的 logo 後來都拿掉了（使用者要求）：卡片矮了 68px、仍在正中間，標題與按鈕因此往上約 34px |
+  | `meeting/PreJoin.tsx`、`MediaProblemPanel.tsx` | 名字標籤在預覽左下、開關按鈕在右下；名字欄位的標籤在欄位上方；三個裝置選單直排在右欄（元件 `DeviceSelect`）；左上角的 logo 後來拿掉了（使用者要求），原本那一列（72px 高）後來改放右上角的時間，高度沒變，其他東西的位置不變 |
+  | `room/Room.tsx` | 只改了最後的版面：左邊主畫面（`RoomHeader`、視訊區、字幕區、`ControlBar`、提示、準備就緒卡片、除錯面板），右邊是打開時才有的側邊面板（現在在 `<footer>` 後面，整條到底） |
+  | `room/RoomHeader.tsx`（新） | 上方細列：左邊會議代碼、右邊時間（原本在底部列左邊）。一開始還有 logo 與產品名，使用者要求拿掉；高度沒變（48px），視訊區的位置不動 |
+  | `room/ControlBar.tsx` | 底部置中的浮動工具列；不再收 `code`；「退出通話」多了看得見的文字（同一個字串） |
+  | `room/ParticipantTile.tsx`、`VideoGrid.tsx` | 名字標籤、蜂蜜黃亮框、標籤與靜音圖示的樣式；格子間距 10px |
+  | `room/CaptionsArea.tsx` | 最新一段左邊蜂蜜黃的線、較舊的變淡、上緣淡出；高度沒變（`h-[26vh] min-h-40 max-h-72`，`RoomNotices` 的位置算式靠它） |
+  | `room/SidePanel.tsx`、`TranslationPanel.tsx`、`TranslationIllustration.tsx`、`DetailsPanel.tsx`、`ReadyCard.tsx`、`RoomNotices.tsx`、`DebugPanel.tsx` | 新樣式；準備就緒卡片搬到左上；除錯面板往下移到上方細列下面。翻譯面板的插圖與 Beta 標籤後來拿掉了（使用者要求），下面的內容往上靠；`TranslationIllustration.tsx`、`strings.translation.beta`、`SidePanel` 的 `badge` 現在沒有畫面在用，先留著 |
+- **Tailwind 4**：主題用 `@theme static`，每個顏色變數都會輸出（插圖用 `fill-seal`、`stroke-ink` 這類類別，樣式裡也直接用 `var(--color-honey)`）；`[mask-image:linear-gradient(...)]` 這種任意屬性可以用。
+- **只開網站的預覽**：`.claude/launch.json` 多了 `web`（`pnpm run dev:web`，不開本機翻譯 Agent）。看畫面、截圖、跑不需要本機 Agent 的端對端測試都用它：不會把正式網站的會議接到這台電腦，會議裡的翻譯 Agent 由雲端的來（冷啟動 10–20 秒）。
+- **驗證（都不花 Gemini 的錢）**：
+  - 型別檢查、lint 0 個錯誤；前端單元測試 283 passed；`pnpm run build` 通過；`pnpm check:secrets` 沒有外洩。
+  - 端對端測試 11 passed（`ui`、`meeting`、`token-api`、`cleanup`，連本機網站＋雲端 Agent，2.1 分鐘）：兩人通話全流程（含按鈕底色、斷線重連）、拒絕權限、鍵盤操作、提示文字、8 人上限、叫回 Agent 的 API、進出 10 次（DOM 節點 221、事件監聽 635，10 次都一樣）。
+  - **沒有跑**：`translation`、`camera-off`、`resilience`（共 4 個測試）要連 Gemini（約 NT$5）而且要開本機 Agent（會暫停它的行程）。
+  - 截圖檢查（暫存腳本，沒進專案）：本機 Chrome 假鏡頭開 3 人會議，1280×800、1920×1080、390×844；AI 譯音與字幕用「假的翻譯來源」送（下一條），看過翻譯中的標籤、蜂蜜黃亮框、3 段字幕與自動捲動、「無法翻譯」、斷線提示、準備就緒卡片、兩個面板、語言與裝置選單、離開頁、找不到會議頁。
+- **假的翻譯來源在有雲端 Agent 時也能用**：identity 取 `agent-AA_fake`（比真的 `agent-AJ_…` 小）、attribute `yiqi.translator=1`，真的 Agent 看到就自己離開；說話的人全程關麥克風，真的 Agent 就算還在也不會開 Gemini 翻譯。假的來源離開後，聽者立刻變成「無法翻譯」。
+- **開發模式下「請檢查會議代碼」頁可能出現的 console 錯誤**（不是程式的問題，正式網站不會有）：「Failed to execute 'measure' on 'Performance': '​MeetingPage' cannot have a negative time stamp」，畫面左下會跟著出現 Next.js 開發工具的紅色「1 Issue」。來源是 React 開發版的效能紀錄（`react-server-dom-turbopack-client.browser.development.js` 的 `flushComponentPerformance`）：伺服器元件 `MeetingPage` 用 `notFound()` 結束時，它把這段時間用 `performance.measure` 記下來，開始時間有擋負數、結束時間沒擋；開發伺服器開很久之後，伺服器和瀏覽器的計時起點會有落差，結束時間算出來是負的就丟錯。時有時無（同一頁有時沒有），頁面本身照常顯示；重開開發伺服器就不會出現，正式版（`next build`）沒有這段程式。和 `not-found.tsx` 的內容無關（`[code]/page.tsx` 從階段 1 就是這樣寫）。
+- 寫截圖腳本時遇到的兩件事（都不是這次改出來的）：Next.js 的 `#__next-route-announcer__` 也是 `role="alert"`，`getByRole("alert")` 會找到兩個（要加 `filter` 或用文字找）；滑鼠已經停在按鈕上時（例如剛點完）再 `hover()` 不會跳提示文字，要先把滑鼠移開。
+- **部署到正式網站（2026-11-14，使用者說「可以重新部署了」）**：先停 `web` 預覽、開 `dev` 預覽（網站＋本機 Agent），跑 `pnpm test`、`pnpm run build`、`pnpm check:secrets`，再分批跑 Playwright（`cleanup`／`meeting`／`token-api`／`ui` 11 個 2.1 分鐘；`translation`＋`camera-off` 1.7 分鐘；`resilience.spec.ts:122` 2.0 分鐘、`:217` 0.8 分鐘），15 個全部通過（分批是為了每個指令都在 10 分鐘內跑完；Playwright 會沿用已經開著的網站，不會自己再開一次）。停掉 `dev`、確認沒有殘留的 Agent 行程後，`vercel deploy --dry --json` 預檢（116 個檔案，沒有 `.env*`、`translator/`、`docs/`），再 `npx --yes vercel@65.14.0 deploy --prod --yes`。部署後用暫存腳本在 https://yiqi-kaihui.vercel.app 實際操作（本機 Chrome 假鏡頭，不開麥克風、不選語言，所以不花 Gemini）：新首頁、會前預覽、token API 200、工具列、上方細列、雲端 Agent 進房、翻譯面板、離開頁、找不到會議頁（404）、沒有向 Google 字型網站要東西、console 沒有錯誤，12 項都通過。只部署網站；翻譯 Agent 沒改、沒重新部署。測試的 Gemini 花費沒有實際量（估計約 NT$6）。最後重新開 `web` 預覽。
+- **準備就緒卡片的會議連結（2026-11-14，部署後檢查截圖時發現）**：正式網址 `yiqi-kaihui.vercel.app/abc-defg-hij` 有 35 個字（localhost 只有 27 個），JetBrains Mono 13px 時要 273px，卡片裡只有 264px，差 9px 就斷成兩行（斷在會議代碼中間）；本機看不出來。修法只動 `ReadyCard.tsx` 那一列：字改 12.5px（262.5px）、`sm:truncate`（電腦寬度不換行）、「已複製」的 `<span aria-live>` 沒有字時用 `empty:-ml-2` 抵掉間距（不用 `hidden`，保留給螢幕閱讀器）→ 可用寬度 272px。量法：暫存腳本把本機畫面上的連結文字換成正式網址的長度再量行數（樣式是真的，只有那串字是替換的）；同一支腳本也能直接量正式網站。改版時要記得：**和網址長度有關的版面，要用正式網址的長度檢查**。同一天使用者同意後部署（部署前：283 個單元測試、建置、金鑰外洩檢查、11 個不用 Gemini 的端對端測試；只改一列樣式，沒有再跑要 Gemini 的 4 個），部署後在正式網址量到 1280×800 是 1 行、卡片仍是 380×202，整個網站再操作一遍 12 項都通過。
+
 ### 範例和本規格的差異
 - 已處理：介面、字型、會前頁選語言、sessionStorage（階段 1、2）；語言清單換成 13 種 BCP-47 並和 translator/ 對齊、刪除 `languages.ts`、`GEMINI_MODEL` 讀環境變數、`echoTargetLanguage` 改 true、router 翻譯 lang＝none 的講者、路由 hook 照「語言規則」改寫並接到會議室（階段 3）；開 inputAudioTranscription、字幕加 `source_lang`、`final` 改成一句一段、字幕側欄換成新的字幕區（階段 4）；Gemini 換線（goAway／resumption／壓縮）、斷線暫存、額度用完或金鑰錯誤時撤下 tx、每 100 ms 送一包、金鑰改放 header、tx 在 setup 後才發布、Agent 自動叫回（階段 5）。
 - 範例原本的英文 README 搬到 `docs/example-README.md`（階段 6 部署要參考）；README.md 改成給非工程師的使用說明。
+- 部署（階段 6）照範例 README：Agent 用 `lk agent create --secrets-file .env.local`、範例的 Dockerfile；網站多了範例沒有的 `.vercelignore`（Vercel CLI 不看 `.gitignore`，範例的寫法會把 `translator/` 一起上傳，只靠 Vercel 預設排除 `.env.local`）。
 
 ## 進度
 目前階段：6（尚未開始）
@@ -501,6 +579,7 @@ GEMINI_API_KEY=
 | 4 | 翻譯字幕 | 完成 | 2026-11-10 | commit `stage 4: translated captions`；4 項驗收標準自動檢查通過（`pnpm test:e2e` 6 個端對端測試，三人翻譯測試加上字幕：B 看到「A（原文語言：中文）」＋日文字幕、逐步出現、一句一段、最多 3 段、自動捲動；C 沒有字幕區；B 改繁體中文沒有字幕、聽原聲；238 個前端、63 個 Agent 單元測試）；1280×800、1920×1080 截圖和 ref-08／ref-09 比對；使用者親自驗收通過（2026-11-10） |
 | 5 | 穩定性與細節 | 完成 | 2026-11-11 | commit `stage 5: hardening`；計畫經使用者核准（Agent 自動叫回、可暫時改金鑰做自動驗證、長測 6 組翻譯），「沒聲音時不送」經使用者同意。驗收 1：e2e 整台斷網 15 秒（三人離線＋Agent 暫停）後提示重新連線、視訊／譯音／字幕自動恢復，通過；驗收 2：`pnpm test:bad-key` 通過（改聽原聲＋「無法翻譯」、改回後恢復，金鑰檔還原後和備份一樣）；驗收 3：免費層長測只有記憶體通過（額度錯誤造成中斷），使用者開通付費 Tier 1 後重跑，四項都通過（說話時最久 2.8 秒沒有譯音、0 次改播原聲、18 次換線、記憶體沒有增加，約 NT$71），補充 commit `stage 5: paid-tier long test`；驗收 4：`pnpm test:web`（267 單元＋建置＋沒有外洩＋14 e2e）、`pnpm test:agent`（158）全部通過，1280×800／1920×1080 截圖和參考圖比對過；第二次親自驗收後的修正 commit `stage 5: fixes from second hands-on check`（備援改看講者麥克風、「翻譯自Z」改用講者選的語言、等譯音講完才停止送音、譯音時的說話亮框；`pnpm test:web` 283 單元＋15 e2e、`pnpm test:agent` 185、`pnpm test:bad-key` 都通過）；修正後的 12 分鐘長測四項都通過（6 次換線都接上、最久 1.0 秒沒有譯音，約 NT$31），補強 commit `stage 5: long test after the fixes`（句子沒講完時多等到 4 秒、卡頓紀錄的分類、瀏覽器記憶體確認；`pnpm test:agent` 196、前端單元 283，端對端只重跑翻譯與關鏡頭兩個；30 分鐘長測沒有重跑）；使用者親自驗收通過（2026-11-11：照重測步驟測金鑰改錯的兩種順序、語言標示、亮框與卡頓，回報「都正常」） |
 | 6 | 部署上線 | 未開始 | | |
+| — | 介面改版（「墨紙」風格，不屬於原本的階段） | 完成、已部署到正式網站、已 commit（`ui: ink-and-paper redesign, deployed 2026-11-14`） | 2026-11-14 | 使用者要求介面不要像 Google；看過後又逐項要求：首頁只留「發起會議」與代碼欄位、各頁的 logo 與產品名拿掉、翻譯面板的插圖與 Beta 拿掉、每頁右上角都有時間。部署前：283 個單元測試、建置、金鑰外洩檢查、15 個端對端測試（含翻譯的 4 個）全部通過；部署後在正式網址實際操作檢查 12 項都通過 |
 
 狀態：未開始／進行中／完成（完成時填日期與 commit）。
 
@@ -584,8 +663,42 @@ GEMINI_API_KEY=
 - 2026-11-11（階段 5，長測後）：最後一段譯文還沒有句尾時，等有聲譯音停 4 秒（有句尾時 1.5 秒）才停止送音、才關掉換線後的舊連線：Gemini 自己會在一句話中間停約 2 秒，1.5 秒會把後半句扣住。代價：沒有句尾標點的譯文（中文翻英文常見）每段多送約 2.5 秒。
 - 2026-11-11（階段 5，長測後）：卡頓的紀錄只在有證據時才記成「句尾被扣住」（停止送音後還有沒講完的譯文、強制停止、或沒有新的說話聲音卻繼續）；「譯文沒有句尾就安靜了」另外記一行、不算卡頓。原因：中文翻英文的譯文常常沒有句號，原本的寫法每一輪都誤報。
 - 2026-11-11（階段 5，長測後）：瀏覽器記憶體以「強制回收後」的數字為準（長測報告兩種都列）；另外用不連 Gemini 的假翻譯 Agent 免費量了 10 分鐘，確認新的譯音亮框沒有讓記憶體越用越多。
+- 2026-11-12（階段 6）：翻譯 Agent 部署在 `ap-south`（印度孟買）：LiveKit Cloud 只有美東、德國、孟買三個地區可選，孟買離台灣最近；建立後不能改地區（要換就另建一個 Agent 再刪舊的）。
+- 2026-11-12（階段 6）：Vercel 專案名稱 `yiqi-kaihui`（譯起開會的拼音），正式網址 https://yiqi-kaihui.vercel.app；帳號裡原本的 `meet-translate` 專案不動。
+- 2026-11-12（階段 6）：新增 `.vercelignore`：Vercel CLI 不看 `.gitignore`，所以明列整個 `translator/`、`.env*`（留 `.env.example`）、測試結果、`docs/` 等不上傳。不加 `vercel.json`、不改 `package.json`（Vercel 自動偵測 Next.js、pnpm 10.18.0、Node 26）。
+- 2026-11-12（階段 6）：Vercel 的 3 個 LiveKit 變數存成 Secret、套用 Production 和 Preview（Preview 部署也能用），值從 `.env.local` 經 stdin 傳入，不顯示。
+- 2026-11-12（階段 6）：`vercel link` 自動寫進根目錄 `.env.local` 的 `VERCEL_OIDC_TOKEN` 刪掉（網站用不到；`.env.local` 維持使用者自己填的 3 個變數）。
+- 2026-11-12（階段 6）：`translator/livekit.toml`（LiveKit 專案 subdomain＋Agent ID，不是金鑰；`pnpm check:secrets` 也不把它當金鑰）進 git，之後 `lk agent deploy` 直接用；`.vercel/`（Vercel 專案 ID）照範例的 `.gitignore` 不進 git，換電腦要重新 `vercel link`。
+- 2026-11-12（階段 6）：LiveKit CLI 從 2.19.3 升到 2.19.4（官方部署文件要求最新版，Homebrew，不需要 sudo）；Vercel CLI 照使用者的指示用 npx，固定版本 65.14.0。範例的 Dockerfile 沒改（`download-files` 的不建議使用提醒不影響）。
+- 2026-11-12（階段 6）：本機與雲端 Agent 同名（本機開著時正式網站的會議會派給本機）先記在已知問題、沒改程式：要分開得讓本機用不同的 Agent 名稱，屬於規格外，要做時先問使用者。
+- 2026-11-14（介面改版，使用者要求）：介面不再仿照 Google Meet，整個換成自己的「墨紙」風格（紙與墨的暖色、朱紅印章色、蜂蜜黃重點、圓角方形、襯線體標題）。使用者只說「換成另一種風格」，風格由 Claude 決定；顏色與字型集中在 `globals.css`，之後要調整只改那裡。
+- 2026-11-14（介面改版）：版面也一起換（首頁左右兩欄、會前預覽的裝置選單直排、會議室改成上方細列＋底部浮動工具列＋右側整條的面板、準備就緒卡片搬到左上），因為版面本身就是「像 Google」的主要原因；功能、介面文字、流程、測試用的屬性與鍵盤順序都不變。
+- 2026-11-14（介面改版）：圖示改成自己畫、寫在頁面裡的 SVG，不加圖示套件；字型全部走 next/font。網站執行時不再向 Google 的網域要任何東西。
+- 2026-11-14（介面改版）：沒有新增介面文字。「退出通話」按鈕上看得見的字、會議室上方細列的產品名，都是沿用 `strings.ts` 原本就有的字串；上方細列的 logo 不是連結（避免誤點離開會議）。
+- 2026-11-14（介面改版）：`.claude/launch.json` 加上只開網站的 `web`，看畫面時不開本機翻譯 Agent（本機 Agent 開著會接走正式網站的會議）。
+- 2026-11-14（介面改版）：只跑不花錢的檢查（單元測試、建置、11 個不用 Gemini 的端對端測試、截圖）；要 Gemini 的 4 個端對端測試、部署到正式網站、commit 都等使用者決定。
+- 2026-11-14（介面改版，使用者看過後要求）：首頁只留「發起會議」與「輸入會議代碼或連結」（含「加入」），放在畫面正中間；logo 與產品名、紅色短線、大標題、副標、插圖卡片與說明都拿掉。右上角的時間不在使用者給的截圖裡，問過使用者後決定留著。只改了 `page.tsx` 與 `HomeActions.tsx`，插圖元件與四個字串沒刪；型別檢查、lint、283 個單元測試、`ui`／`meeting` 4 個端對端測試通過。
+- 2026-11-14（介面改版，使用者要求）：會前預覽左上角的 logo 與產品名也拿掉（首頁的已經拿掉）；其他東西的位置不動，所以原本那一列留著高度。`Logo`（可以點回首頁的 logo＋名稱，`src/components/ui/Logo.tsx`）和 `strings.app.home` 現在沒有畫面在用，先留著；`LogoMark`（只有圖形）還用在會議室上方細列、離開頁、找不到會議頁，使用者沒說要拿掉就不動。
+- 2026-11-14（介面改版，使用者要求）：會議室上方細列的 logo 與產品名也拿掉，只留會議代碼（靠左）與時間。現在 logo 圖形（`LogoMark`）只剩離開頁與找不到會議頁的卡片在用（問過要不要一起拿掉，使用者沒有回答，先留著）。
+- 2026-11-14（介面改版，使用者要求）：每一頁右上角都要有時間。會前預覽、離開頁、找不到會議頁加上和首頁一樣的時間小方塊（同一個元件 `HomeClock`、同一個位置；量過四頁的位置完全相同，其他東西沒有被擠動）；會議室本來就有（上方細列右邊），沒改。元件沒有改名或搬位置，只改了說明。
+- 2026-11-14（介面改版，使用者要求）：語音翻譯面板上方的插圖與標題旁的 Beta 標籤拿掉；其餘（標題、關閉、「用你偏好的語言收聽」、語言選單、耳機提示、延遲說明）不動，只是往上靠。
+- 2026-11-14（使用者的意見）：使用者問會議代碼與「你的會議已準備就緒」卡片為什麼在左上角，並表示「我又沒有叫你改」：改版時把版面一起重排（會議代碼與時間移到上方、準備就緒卡片移到左上、會議詳細資料按鈕併進工具列、側邊面板改成整條、會前預覽的名字／開關按鈕／裝置選單換位置）是 Claude 自己的判斷，不是使用者要求的。使用者目前沒有要求搬回去。**之後改介面只動使用者指到的東西；會連帶影響別的東西的位置時，先說或先問。**
+- 2026-11-14（介面改版，使用者要求）：離開頁卡片上「你已離開會議」上面的 logo 拿掉，其他不動（卡片少了 logo 變矮，仍然置中）。logo 圖形（`LogoMark`）現在只剩找不到會議頁的卡片在用；使用者只指了離開頁，那一頁問過使用者後決定留著。
+- 2026-11-14（介面改版，使用者要求）：找不到會議頁（「請檢查會議代碼」）卡片上的 logo 也拿掉（先前問過時使用者說留著，後來改變主意）。到這裡畫面上已經沒有 logo 與產品名；`Logo.tsx`（`Logo`、`LogoMark`）沒有畫面在用，先留著，瀏覽器分頁的小圖示（`icon.svg`、`favicon.ico`）沒動。
+- 2026-11-14（使用者決定）：介面改完後使用者說「可以重新部署了」→ 跑完整測試後把網站部署到 Vercel 正式環境（https://yiqi-kaihui.vercel.app 現在是「墨紙」介面）。沒有 commit（使用者沒說）。
+- 2026-11-14（使用者決定）：部署後發現準備就緒卡片的會議連結在正式網站斷成兩行，使用者選「修成一行」。只改那一列的樣式（卡片大小、位置、其他內容都不動），修好後先問使用者要不要部署。
+- 2026-11-14（使用者決定）：準備就緒卡片連結的修正，使用者選「部署上線」→ 跑不花錢的測試後部署到 Vercel 正式環境（當天第二次部署）。還是沒有 commit（使用者沒說）。
+- 2026-11-14（使用者決定）：使用者問要不要 commit，聽完說明後說「那就 commit 跟存進 git」→ 存成兩個 commit，都在 main（和之前每個階段一樣；這個專案沒有設定遠端，所以沒有、也不能 push）：`stage 6: deployment files from 2026-11-12`（`.vercelignore`、`translator/livekit.toml`，11/12 部署時新增後一直沒存）與 `ui: ink-and-paper redesign, deployed 2026-11-14`（其餘全部，含 11/12 寫進 README／CLAUDE.md 的部署紀錄）。階段 6 的進度表仍寫「未開始」（上一個對話部署後沒有做完回報與驗收），這次沒有動它。
 
 ## 已知問題
+- 「你的會議已準備就緒」卡片的會議連結（2026-11-14 已修、已部署）：電腦寬度現在排成一行；剛按複製的 2 秒內，「已複製」出現佔了位置，連結尾端會先縮成「…」，之後恢復（複製到的仍是完整連結）；手機寬度照舊排成兩行。
+- 新介面的字幕區：較舊的字幕變淡、上緣淡出，是樣式效果；名字標籤與講者標籤用半透明深色底加模糊（`backdrop-blur`），很舊的瀏覽器不支援模糊時只是沒有模糊。
+- **免費方案的冷啟動**（階段 6）：沒有會議一陣子後，LiveKit 會關掉雲端的翻譯 Agent，下一場會議要 10–20 秒才進房（官方數字；剛部署完的自動檢查測到 3.7 秒，是因為 worker 還開著）。這段時間選了語言的人照規則聽原聲＋「無法翻譯」，Agent 一到自動切回；網頁 20 秒還沒看到 Agent 會請 `/api/translator`（30 秒內派過就不再派）。要沒有冷啟動得升級 LiveKit Ship 方案（每月 50 美元起）。
+- **本機開發會接走正式網站的翻譯**（階段 6）：本機的 Agent（`pnpm run dev`、`pnpm run dev:agent`、`pnpm test:e2e`／`test:web`／`test:long`／`test:bad-key` 自動啟動的）開著時，正式網站的新會議也派給這台電腦的 Agent（實測 8 次都是），用的是本機正在改的程式和本機的 `translator/.env.local`；本機 Agent 一停，那些會議的翻譯中斷，約 10 秒後網頁自動叫回（這時派給雲端）。反過來，本機測試在本機 Agent 開著時都派給本機，不受雲端影響。要完全分開需要讓本機用不同的 Agent 名稱（規格外）。
+- **LiveKit 免費 Build 方案的額度**（階段 6）：翻譯 Agent 每月 1,000 分鐘（Agent 一開會就進房，每場會議全程都算，約 16 小時的會議）、同時最多 5 場會議有翻譯、參與者每月 5,000 分鐘、下載流量 50 GB；用完就停（Agent 分鐘用完 → 大家聽原聲＋「無法翻譯」；參與者分鐘或流量用完 → 無法加入），每月 1 號重算，同一個使用者的所有免費專案共用。Vercel Hobby 只限個人、非商業用途。
+- 正式網站的 Gemini 金鑰在 LiveKit Cloud 的 agent secrets：雲端 Agent 不會重讀 `.env.local`，換金鑰要 `lk agent update-secrets`（滾動重啟）；`pnpm test:bad-key` 只驗證本機的 Agent。
+- 只分享正式網址 https://yiqi-kaihui.vercel.app：每次部署的專屬網址（`yiqi-kaihui-…-julian-f2c3.vercel.app`）有 Vercel 的部署保護，要登入 Vercel 才打得開。
+- 兩個網頁幾乎同時請 `/api/translator` 叫回 Agent 時會派兩次（階段 6 實測一次，相差 0.1 秒），後到的 Agent 照重複 Agent 檢查自己離開，聽者沒有影響，只多用幾秒 Agent 時間。
 - 翻譯 Agent 程式當掉（不是正常結束）時，LiveKit 約 20 秒後才把它移出並自動重新派送同一個工作（實測，見「已確認的細節」階段 5）；這 20 秒內 tx 音軌還在但沒聲音、不會走備援（聽者聽不到譯音）。
 - **Gemini 免費額度下同時 6 組翻譯會有短暫中斷**：免費層的 30 分鐘長測額度錯誤 14 次，其中 8 次是某條連線開滿約 5 分鐘時被 Gemini 關掉；每次那一組翻譯的聽者改聽原聲＋「無法翻譯」15–46 秒後自動恢復，說話時最久 17 秒沒有譯音。**付費層（Tier 1）同樣的長測 0 次額度錯誤**，所以實際開會請用付費金鑰；看不到免費層是哪一項額度。
 - 付費層的費用：30 分鐘、3 人輪流說話、同時 6 組翻譯約 2.2 美元（約 NT$71，Gemini 回報的 token 換算）；講者說話越多、同時翻譯的組數越多，費用越高（每組翻譯每分鐘說話約 0.037 美元）。預付餘額用完時，Gemini 會拒絕連線，聽者改聽原聲＋「無法翻譯」。
@@ -599,7 +712,7 @@ GEMINI_API_KEY=
 - 同一分頁進出會議時 JS heap 會慢慢多一點（10 次約 +1.8 MB），heap snapshot 顯示是瀏覽器編譯的程式碼與樣式快取，不是留著的會議物件；重新整理頁面就歸零。
 - 翻譯 Agent 每 60 秒為每場會議記一行狀態（另每組翻譯一行），開發時 log 比較多；每場會議的 Agent 也每 2 秒讀一次 `translator/.env.local`（很小，沒有影響）。
 - `pnpm test:web` 約 7 分鐘，會連真的 LiveKit Cloud、本機 Agent 與 Gemini（付費層每跑一次約 NT$6）；`pnpm test:long` 約 NT$71，要先停掉正在跑的 `pnpm run dev`（它自己啟動網站與 Agent）。花錢的測試先跟使用者說預估費用。
-- 會議剛開始、翻譯 Agent 還沒進房的 2–5 秒內就加入並選了語言的人，會短暫看到「無法翻譯」並聽原聲（符合規則：Agent 不在房間），Agent 的 tx 出現後自動切回。
+- 會議剛開始、翻譯 Agent 還沒進房的 2–5 秒內（雲端 Agent 冷啟動時 10–20 秒，見上面）就加入並選了語言的人，會短暫看到「無法翻譯」並聽原聲（符合規則：Agent 不在房間），Agent 的 tx 出現後自動切回。
 - 同一個 Chrome 設定檔的視窗共用 localStorage（記住的名字與語言）；三人測試請用一般視窗、無痕視窗、訪客視窗各一個。
 - 字幕一句一段靠 Gemini 的標點與講者停頓：Gemini 有時把好幾句用「、」連成一句、講者又一直沒停頓時，一段會很長（字幕區照樣捲到最新的字）；英文縮寫的句點（例如 `Mr. Smith`）會被當成句尾，換成新的一段（只影響分段，不影響內容）。
 - 「翻譯自Z」與字幕的原文語言用講者自己選的語言：講者臨時改說別的語言時標示不會跟著變（翻譯本身照常，Gemini 自動偵測）；講者選錯語言，標示也跟著錯。只有選原文的講者用 Gemini 的偵測（最近 8 秒多數決），這個偵測在真人聲音上常判錯（使用者實測把中文判成越南文、英文；官方已知限制：重口音、相近語言、快速換語言），所以選原文的講者可能被標成別的語言。名字列用每段第一則字幕帶的語言。
@@ -613,5 +726,4 @@ GEMINI_API_KEY=
 - 開 echo（`echoTargetLanguage: true`）時，講者說的已經是目標語言的部分，背景噪音可能讓譯音有雜音（官方已知限制）。
 - 會前預覽沒有麥克風音量指示（規格沒有），要確認麥克風有沒有收到聲音，請進會議後由另一個視窗聽。
 - Code 分頁的預覽窗格不允許使用鏡頭／麥克風，在那裡只會看到「無法使用鏡頭和麥克風」的說明；親自測試請用自己的 Chrome。
-- 圖示字型從 Google Fonts 載入：網路很慢時，圖示會先空白一下（最多約 3 秒）才出現。
 - `pnpm install` 會提示「Ignored build scripts: unrs-resolver」（pnpm 10 預設擋套件的安裝腳本），目前 lint 與 build 不受影響。

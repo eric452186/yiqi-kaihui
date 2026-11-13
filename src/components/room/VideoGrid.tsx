@@ -6,7 +6,7 @@ import { useElementSize } from "@/lib/hooks";
 import type { TranslationChipState } from "@/lib/listening";
 import { ParticipantTile } from "./ParticipantTile";
 
-const GAP = 8;
+const GAP = 10;
 
 /**
  * 視訊格子排列：人數改變時自動重新計算（每格 16:9、盡量大）。

@@ -14,8 +14,8 @@ import type { TranslationChipState } from "@/lib/listening";
 import { strings } from "@/lib/strings";
 
 /**
- * 一位參與者的畫面（LiveKit 的真實資料）：鏡頭畫面或頭像、名字在左下、
- * 右上是「翻譯自Z」標籤與靜音圖示、說話中有亮框。自己的畫面左右鏡像（跟照鏡子一樣）。
+ * 一位參與者的畫面（LiveKit 的真實資料）：鏡頭畫面或頭像、名字標籤在左下、
+ * 右上是「翻譯自Z」標籤與靜音圖示、說話中有蜂蜜黃亮框。自己的畫面左右鏡像（跟照鏡子一樣）。
  *
  * 亮框＝LiveKit 說他正在說話（而且沒靜音），或我正在聽的他的 AI 譯音現在有聲音
  * （translatedVoiceActive：聽譯音時不訂閱講者原聲，講者又關鏡頭的話 LiveKit 不會告訴我他在說話）。
@@ -36,6 +36,10 @@ function useTileState(participant: Participant, translatedVoiceActive = false) {
     speaking: (speaking && !micMuted) || translatedVoiceActive,
   };
 }
+
+/** 格子左下的名字標籤（半透明深色底，蓋在鏡頭畫面上也看得清楚）。 */
+const NAME_TAG =
+  "truncate rounded-lg bg-black/55 px-2.5 py-1 text-sm leading-5 font-medium text-white backdrop-blur-sm";
 
 export function ParticipantTile({
   participant,
@@ -61,7 +65,7 @@ export function ParticipantTile({
       data-participant-name={displayName}
       data-local={participant.isLocal ? "" : undefined}
       data-speaking={speaking ? "" : undefined}
-      className="relative shrink-0 overflow-hidden rounded-xl"
+      className="relative shrink-0 overflow-hidden rounded-[18px]"
       style={{ width, height, background: avatarTileBackground(displayName) }}
     >
       {camera ? (
@@ -80,11 +84,11 @@ export function ParticipantTile({
         {!micOn && <MutedBadge />}
       </div>
 
-      <span className="absolute bottom-3 left-4 max-w-[calc(100%-2rem)] truncate text-sm font-medium text-white [text-shadow:0_1px_2px_rgb(0_0_0/0.6)]">
+      <span className={`absolute bottom-3 left-3 max-w-[calc(100%-1.5rem)] ${NAME_TAG}`}>
         {displayName}
       </span>
 
-      {speaking && <SpeakingRing />}
+      {speaking && <SpeakingRing className="rounded-[18px]" />}
     </div>
   );
 }
@@ -103,37 +107,37 @@ export function SelfView({
     <div
       data-testid="self-view"
       data-speaking={speaking ? "" : undefined}
-      className={`aspect-video w-[clamp(200px,15vw,300px)] overflow-hidden rounded-xl shadow-[0_4px_16px_rgb(0_0_0/0.5)] ${className}`}
+      className={`aspect-video w-[clamp(190px,15vw,290px)] overflow-hidden rounded-2xl shadow-[0_10px_28px_rgb(0_0_0/0.55)] ring-1 ring-white/15 ${className}`}
       style={{ background: avatarTileBackground(displayName) }}
     >
       {camera ? (
         <VideoTrack trackRef={camera} className="absolute inset-0 size-full -scale-x-100 object-cover" />
       ) : (
         <div className="absolute inset-0 grid place-items-center">
-          <Avatar name={displayName} size={56} />
+          <Avatar name={displayName} size={52} />
         </div>
       )}
       {!micOn && <MutedBadge className="absolute top-2 right-2" />}
-      <span className="absolute bottom-2 left-3 max-w-[calc(100%-1.5rem)] truncate text-sm font-medium text-white [text-shadow:0_1px_2px_rgb(0_0_0/0.6)]">
+      <span className={`absolute bottom-2 left-2 max-w-[calc(100%-1rem)] ${NAME_TAG}`}>
         {displayName}
       </span>
-      {speaking && <SpeakingRing />}
+      {speaking && <SpeakingRing className="rounded-2xl" />}
     </div>
   );
 }
 
-function SpeakingRing() {
+function SpeakingRing({ className = "" }: { className?: string }) {
   return (
     <div
       aria-hidden="true"
-      className="pointer-events-none absolute inset-0 rounded-xl border-[3px] border-active"
+      className={`pointer-events-none absolute inset-0 border-[3px] border-honey ${className}`}
     />
   );
 }
 
 /**
- * 講者標籤：正在播他的 AI 譯音時「翻譯自中文」（對應影片的 Translating from English），
- * 備援時「無法翻譯」（圖示改成和關閉中的麥克風一樣的淺紅底）。
+ * 講者標籤：正在播他的 AI 譯音時「翻譯自中文」（圖示是蜂蜜黃底），
+ * 備援時「無法翻譯」（圖示改成和關閉中的麥克風一樣的深紅底）。
  */
 export function TranslationChip({ chip }: { chip: TranslationChipState }) {
   const unavailable = chip.state === "unavailable";
@@ -141,11 +145,11 @@ export function TranslationChip({ chip }: { chip: TranslationChipState }) {
     <span
       data-testid="translation-chip"
       data-state={chip.state}
-      className="flex h-8 items-center gap-2 rounded-full bg-chip pr-3 pl-1 text-sm whitespace-nowrap text-on-dark shadow-[0_1px_3px_rgb(0_0_0/0.4)]"
+      className="flex h-8 items-center gap-2 rounded-[10px] bg-black/60 pr-3 pl-1 text-sm whitespace-nowrap text-cream ring-1 ring-white/10 backdrop-blur-sm"
     >
       <span
-        className={`grid size-6 place-items-center rounded-full ${
-          unavailable ? "bg-off text-on-off" : "bg-primary text-white"
+        className={`grid size-6 place-items-center rounded-md ${
+          unavailable ? "bg-off text-on-off" : "bg-honey text-on-honey"
         }`}
       >
         <Icon name="translate" size={16} />
@@ -161,9 +165,9 @@ export function MutedBadge({ className = "" }: { className?: string }) {
       role="img"
       aria-label={strings.room.micMuted}
       data-testid="muted-badge"
-      className={`grid size-8 place-items-center rounded-full bg-black/45 text-white ${className}`}
+      className={`grid size-8 place-items-center rounded-[10px] bg-off text-on-off ${className}`}
     >
-      <Icon name="mic_off" size={18} />
+      <Icon name="mic-off" size={18} />
     </span>
   );
 }

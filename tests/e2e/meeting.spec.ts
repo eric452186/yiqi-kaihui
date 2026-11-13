@@ -17,7 +17,7 @@ import {
 
 const HOST = "主持人小美";
 const GUEST = "來賓阿明";
-const OFF_RED = "rgb(249, 222, 220)"; // 關閉中的麥克風／鏡頭按鈕淺紅底（#f9dedc）
+const OFF_RED = "rgb(74, 33, 26)"; // 關閉中的麥克風／鏡頭按鈕深紅底（#4a211a，globals.css 的 --color-off）
 
 test("兩個人用同一個會議代碼通話：看得到、聽得到，沒有翻譯 Agent 的格子", async ({ browser }) => {
   const hostContext = await browser.newContext();
@@ -116,7 +116,7 @@ test("兩個人用同一個會議代碼通話：看得到、聽得到，沒有�
     await expect(tileOf(guest, HOST)).toHaveAttribute("data-speaking", "", { timeout: 30_000 });
   });
 
-  await test.step("關掉麥克風：按鈕變淡紅底，對方看到靜音圖示、亮框消失", async () => {
+  await test.step("關掉麥克風：按鈕變深紅底，對方看到靜音圖示、亮框消失", async () => {
     await controlButton(host, "關閉麥克風").click();
     const micButton = controlButton(host, "開啟麥克風");
     await expect(micButton).toBeVisible();
@@ -130,7 +130,7 @@ test("兩個人用同一個會議代碼通話：看得到、聽得到，沒有�
     await expect(tileOf(guest, HOST).getByTestId("muted-badge")).toHaveCount(0);
   });
 
-  await test.step("關掉鏡頭：按鈕變淡紅底，對方看到頭像；再打開畫面回來", async () => {
+  await test.step("關掉鏡頭：按鈕變深紅底，對方看到頭像；再打開畫面回來", async () => {
     await controlButton(host, "關閉鏡頭").click();
     const cameraButton = controlButton(host, "開啟鏡頭");
     await expect(cameraButton).toBeVisible();

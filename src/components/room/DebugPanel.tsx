@@ -35,7 +35,7 @@ export function DebugPanel({
       data-testid="debug-panel"
       data-agent-present={routing.agentPresent ? "true" : "false"}
       data-subscribed-audio={subscribed.map((audio) => audio.id).join(",")}
-      className="pointer-events-none absolute top-3 left-3 z-50 max-w-[min(640px,calc(100%-1.5rem))] rounded-lg bg-black/80 px-3 py-2 font-mono text-xs leading-5 break-all text-white"
+      className="pointer-events-none absolute top-14 left-3 z-50 max-w-[min(640px,calc(100%-1.5rem))] rounded-xl bg-black/80 px-3 py-2 font-mono text-xs leading-5 break-all text-white"
     >
       <p className="font-bold">{strings.debug.title}</p>
       <p>

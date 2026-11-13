@@ -1,71 +1,86 @@
-/** 語音翻譯面板的原創插圖：兩個人、一個聲音泡泡、中間的翻譯符號。 */
+/**
+ * 語音翻譯面板的原創插圖（「墨紙」風格）：左邊說話的人、右邊戴耳機聽的人，
+ * 中間的聲波經過朱紅的轉換符號變成另一種顏色。顏色跟著 globals.css 的主題。
+ */
 export function TranslationIllustration({ className = "" }: { className?: string }) {
   return (
     <svg
-      viewBox="0 0 280 168"
+      viewBox="0 0 320 170"
       aria-hidden="true"
       className={className}
       xmlns="http://www.w3.org/2000/svg"
     >
-      <defs>
-        <clipPath id="tx-left-clip">
-          <circle cx="70" cy="104" r="48" />
-        </clipPath>
-        <clipPath id="tx-right-clip">
-          <circle cx="210" cy="104" r="48" />
-        </clipPath>
-      </defs>
-
-      <circle cx="30" cy="34" r="4" fill="#a8c7fa" />
-      <circle cx="252" cy="40" r="6" fill="none" stroke="#a8c7fa" strokeWidth="2" />
-      <circle cx="246" cy="154" r="3" fill="#d0bcff" />
-
-      {/* 左邊的人 */}
-      <circle cx="70" cy="104" r="48" fill="#a8c7fa" />
-      <g clipPath="url(#tx-left-clip)">
-        <path d="M34 160c2-24 16-37 36-37s34 13 36 37z" fill="#0b57d0" />
-        <path d="M62 116h16l-1.5 9h-13z" fill="#d99b74" />
-        <circle cx="70" cy="98" r="17" fill="#f1c7a3" />
-        <path
-          d="M52.5 97c-1.2-12 6.4-20.5 17.5-20.5 10.6 0 18.6 7.6 17.4 19.6-5.8-5.6-13.4-8.2-22.6-6.8-5.4.8-9.6 3.6-12.3 7.7z"
-          fill="#3b2a20"
-        />
-      </g>
-
-      {/* 右邊的人 */}
-      <circle cx="210" cy="104" r="48" fill="#d0bcff" />
-      <g clipPath="url(#tx-right-clip)">
-        <path d="M193 92c0-14 8-22 17-22s18 8 18 22v34h-35z" fill="#5b3a29" />
-        <path d="M174 160c2-24 16-37 36-37s34 13 36 37z" fill="#7e57c2" />
-        <path d="M202 116h16l-1.5 9h-13z" fill="#c98a63" />
-        <circle cx="210" cy="98" r="17" fill="#e8b48f" />
-        <path d="M193 96c1-11 8-17 17-17s16 6 17 17c-6-6-14-9-24-6-4 1-7 3-10 6z" fill="#5b3a29" />
-      </g>
-
-      {/* 聲音泡泡 */}
-      <path d="M118 52l-14 16 24-8z" fill="#ffffff" />
-      <rect x="104" y="18" width="76" height="40" rx="20" fill="#ffffff" />
-      <g fill="#0b57d0">
-        <rect x="121" y="33" width="5" height="10" rx="2.5" />
-        <rect x="131" y="28" width="5" height="20" rx="2.5" />
-        <rect x="141" y="31" width="5" height="14" rx="2.5" />
-        <rect x="151" y="26" width="5" height="24" rx="2.5" />
-        <rect x="161" y="33" width="5" height="10" rx="2.5" />
-      </g>
-
-      {/* 翻譯符號 */}
-      <circle cx="140" cy="112" r="20" fill="#0b57d0" />
+      {/* 角落的引號「」 */}
       <g
-        transform="translate(140 112)"
         fill="none"
-        stroke="#ffffff"
-        strokeWidth="2.4"
+        strokeWidth="4"
         strokeLinecap="round"
         strokeLinejoin="round"
+        className="stroke-line-dark"
       >
-        <path d="M-8 -4.5H7M3.5 -8.5L7.5 -4.5L3.5 -0.5" />
-        <path d="M8 4.5H-7M-3.5 0.5L-7.5 4.5L-3.5 8.5" />
+        <path d="M8 30V10h20" />
+        <path d="M312 140v20h-20" />
       </g>
+
+      {/* 左：說話的人（蜂蜜黃） */}
+      <rect x="22" y="45" width="80" height="80" rx="25" className="fill-honey" />
+      <g className="fill-on-honey">
+        <circle cx="49" cy="78" r="4.2" />
+        <circle cx="75" cy="78" r="4.2" />
+        <rect x="51" y="92" width="22" height="13" rx="6.5" />
+      </g>
+
+      {/* 左邊的聲波（原本的聲音） */}
+      <g className="fill-cream-soft">
+        <rect x="114" y="78" width="5" height="14" rx="2.5" />
+        <rect x="123" y="72" width="5" height="26" rx="2.5" />
+        <rect x="132" y="76" width="5" height="18" rx="2.5" />
+      </g>
+
+      {/* 轉換符號（朱紅） */}
+      <circle cx="160" cy="85" r="15" className="fill-seal" />
+      <g
+        fill="none"
+        strokeWidth="2.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        className="stroke-on-seal"
+      >
+        <path d="M153.5 81.5h12M162.5 78.5l3 3-3 3" />
+        <path d="M166.5 88.5h-12M157.5 85.5l-3 3 3 3" />
+      </g>
+
+      {/* 右邊的聲波（翻譯後的聲音） */}
+      <g className="fill-honey">
+        <rect x="183" y="76" width="5" height="18" rx="2.5" />
+        <rect x="192" y="72" width="5" height="26" rx="2.5" />
+        <rect x="201" y="78" width="5" height="14" rx="2.5" />
+      </g>
+
+      {/* 右：戴耳機聽的人（紙色） */}
+      <path
+        d="M214 86v-6a44 44 0 0 1 88 0v6"
+        fill="none"
+        strokeWidth="5"
+        strokeLinecap="round"
+        className="stroke-seal"
+      />
+      <rect x="218" y="45" width="80" height="80" rx="25" className="fill-cream" />
+      <g className="fill-seal">
+        <rect x="208" y="74" width="13" height="28" rx="6.5" />
+        <rect x="295" y="74" width="13" height="28" rx="6.5" />
+      </g>
+      <g className="fill-ink">
+        <circle cx="245" cy="78" r="4.2" />
+        <circle cx="271" cy="78" r="4.2" />
+      </g>
+      <path
+        d="M246 94c4 5.5 20 5.5 24 0"
+        fill="none"
+        strokeWidth="3.4"
+        strokeLinecap="round"
+        className="stroke-ink"
+      />
     </svg>
   );
 }

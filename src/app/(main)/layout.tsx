@@ -1,20 +1,35 @@
 import type { Metadata } from "next";
-import { Noto_Sans_TC, Roboto } from "next/font/google";
-import { ICON_FONT_URL } from "@/components/ui/Icon";
+import { JetBrains_Mono, Manrope, Noto_Sans_TC, Noto_Serif_TC } from "next/font/google";
 import { strings } from "@/lib/strings";
 import "./globals.css";
 
-// 新介面的根 layout。範例原本的頁面（/session/...）有自己的根 layout，兩邊樣式不互相影響。
+// 介面的根 layout。字型由 next/font 在建置時下載、和網站一起提供（瀏覽器不會另外連到字型網站）；
+// 圖示是寫在頁面裡的 SVG（src/components/ui/Icon.tsx），不載入圖示字型。
 
-const roboto = Roboto({
+// 內文的英數字
+const manrope = Manrope({
   subsets: ["latin"],
-  variable: "--font-roboto",
+  variable: "--font-manrope",
+  display: "swap",
+});
+
+// 會議代碼、時間、連結
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ["latin"],
+  variable: "--font-jetbrains-mono",
   display: "swap",
 });
 
 // 中文字只在需要時依 unicode-range 載入，不預先下載。
 const notoSansTC = Noto_Sans_TC({
   variable: "--font-noto-tc",
+  display: "swap",
+  preload: false,
+});
+
+// 標題用的襯線體
+const notoSerifTC = Noto_Serif_TC({
+  variable: "--font-noto-serif-tc",
   display: "swap",
   preload: false,
 });
@@ -26,13 +41,11 @@ export const metadata: Metadata = {
 
 export default function MainLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="zh-Hant-TW" className={`${roboto.variable} ${notoSansTC.variable}`}>
-      <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="" />
-        <link rel="stylesheet" href={ICON_FONT_URL} />
-      </head>
-      <body className="bg-surface text-on-surface antialiased">{children}</body>
+    <html
+      lang="zh-Hant-TW"
+      className={`${manrope.variable} ${jetbrainsMono.variable} ${notoSansTC.variable} ${notoSerifTC.variable}`}
+    >
+      <body className="bg-paper text-ink antialiased">{children}</body>
     </html>
   );
 }

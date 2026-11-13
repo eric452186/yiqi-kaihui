@@ -3,17 +3,14 @@
 import type { Ref } from "react";
 import { Icon, type IconName } from "@/components/ui/Icon";
 import { Tooltip } from "@/components/ui/Tooltip";
-import { useMinuteClock } from "@/lib/hooks";
 import { strings } from "@/lib/strings";
-import { formatTime } from "@/lib/time";
 
 /**
- * 底部列：左「時間｜會議代碼」；中：麥克風、鏡頭、翻譯、掛斷；右：會議詳細資料。
- * 截圖裡其他按鈕（表情、舉手、分享畫面、聊天…）不在規格內，不做。
- * 每個按鈕都有滑鼠提示文字（Tooltip，文字同按鈕名稱）。
+ * 工具列：會議室底部置中的浮動工具列，由左到右是麥克風、鏡頭、翻譯、退出通話、會議詳細資料
+ * （鍵盤 Tab 的順序也是這樣）。時間與會議代碼在上方細列（RoomHeader）。
+ * 規格外的按鈕（表情、舉手、分享畫面、聊天…）不做。每個按鈕都有滑鼠提示文字（Tooltip，文字同按鈕名稱）。
  */
 export function ControlBar({
-  code,
   micOn,
   camOn,
   micPending = false,
@@ -29,7 +26,6 @@ export function ControlBar({
   onToggleDetails,
   onLeave,
 }: {
-  code: string;
   micOn: boolean;
   camOn: boolean;
   /** 正在開關麥克風／鏡頭（等瀏覽器開啟裝置），這時按鈕暫停反應，避免連按。 */
@@ -47,27 +43,19 @@ export function ControlBar({
   onToggleDetails: () => void;
   onLeave: () => void;
 }) {
-  const now = useMinuteClock();
-
   return (
-    <footer className="grid h-20 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-4 px-6 max-sm:px-3">
-      <div className="flex min-w-0 items-center text-base text-on-dark max-md:invisible">
-        <span className="shrink-0">{now ? formatTime(now) : ""}</span>
-        <span aria-hidden="true" className="mx-3 h-4 w-px shrink-0 bg-on-dark-variant/60" />
-        <span className="truncate">{code}</span>
-      </div>
-
-      <div className="flex items-center gap-3">
+    <footer className="flex h-20 shrink-0 items-center justify-center px-3">
+      <div className="flex items-center gap-2 rounded-[20px] border border-line-dark bg-panel p-2 shadow-[0_12px_32px_rgb(0_0_0/0.45)] max-sm:gap-1.5">
         <ControlButton
           label={micOn ? strings.room.turnOffMic : strings.room.turnOnMic}
-          icon={micOn ? "mic" : "mic_off"}
+          icon={micOn ? "mic" : "mic-off"}
           variant={micOn ? "default" : "off"}
           pending={micPending}
           onClick={onToggleMic}
         />
         <ControlButton
           label={camOn ? strings.room.turnOffCamera : strings.room.turnOnCamera}
-          icon={camOn ? "videocam" : "videocam_off"}
+          icon={camOn ? "camera" : "camera-off"}
           variant={camOn ? "default" : "off"}
           pending={camPending}
           onClick={onToggleCam}
@@ -80,31 +68,35 @@ export function ControlBar({
           expanded={translationPanelOpen}
           onClick={onToggleTranslation}
         />
+
+        <Divider />
         <Tooltip label={strings.room.leave}>
           <button
             type="button"
             aria-label={strings.room.leave}
             onClick={onLeave}
-            className="state-layer focus-ring grid h-12 w-[72px] place-items-center rounded-full bg-hangup text-white"
+            className="state-layer focus-ring flex h-12 items-center gap-2 rounded-[14px] bg-seal px-4 text-on-seal max-sm:px-3"
           >
-            <Icon name="call_end" filled />
+            <Icon name="leave" />
+            <span className="text-sm font-semibold whitespace-nowrap max-sm:hidden">
+              {strings.room.leave}
+            </span>
           </button>
         </Tooltip>
-      </div>
+        <Divider />
 
-      <div className="flex justify-end">
-        <Tooltip label={strings.room.details} align="end">
+        <Tooltip label={strings.room.details}>
           <button
             ref={detailsButtonRef}
             type="button"
             aria-label={strings.room.details}
             aria-expanded={detailsOpen}
             onClick={onToggleDetails}
-            className={`state-layer focus-ring grid size-12 place-items-center rounded-full ${
-              detailsOpen ? "text-active" : "text-on-dark"
+            className={`state-layer focus-ring grid size-12 place-items-center rounded-[14px] transition-colors duration-200 ${
+              detailsOpen ? "bg-cream/10 text-honey" : "text-cream-soft"
             }`}
           >
-            <Icon name="info" filled={detailsOpen} />
+            <Icon name="info" />
           </button>
         </Tooltip>
       </div>
@@ -112,13 +104,17 @@ export function ControlBar({
   );
 }
 
+function Divider() {
+  return <span aria-hidden="true" className="h-6 w-px shrink-0 bg-line-dark" />;
+}
+
 const VARIANTS = {
-  // 一般：深灰圓形
-  default: "w-12 rounded-full bg-control text-on-dark",
-  // 麥克風／鏡頭關閉中：淺紅底、圓角方形（照影片）
-  off: "w-14 rounded-xl bg-off text-on-off",
-  // 翻譯開啟中：淺藍底、圓角方形（照影片的字幕按鈕）
-  active: "w-14 rounded-xl bg-active text-on-active",
+  // 一般：比工具列亮一階的深色方塊
+  default: "bg-raised text-cream",
+  // 麥克風／鏡頭關閉中：深紅底、淺朱紅圖示
+  off: "bg-off text-on-off",
+  // 翻譯開啟中：蜂蜜黃底
+  active: "bg-honey text-on-honey",
 } as const;
 
 function ControlButton({
@@ -148,7 +144,7 @@ function ControlButton({
         aria-busy={pending || undefined}
         data-variant={variant}
         onClick={pending ? undefined : onClick}
-        className={`state-layer focus-ring grid h-12 place-items-center transition-[width,border-radius,background-color] duration-200 aria-busy:cursor-progress ${VARIANTS[variant]}`}
+        className={`state-layer focus-ring grid size-12 place-items-center rounded-[14px] transition-colors duration-200 aria-busy:cursor-progress ${VARIANTS[variant]}`}
       >
         <Icon name={icon} />
       </button>

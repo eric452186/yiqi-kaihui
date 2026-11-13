@@ -2,9 +2,9 @@
 
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { facingModeFromLocalTrack, type LocalVideoTrack } from "livekit-client";
+import { HomeClock } from "@/components/home/HomeClock";
 import { Dropdown, type DropdownOption } from "@/components/ui/Dropdown";
 import { Icon, type IconName } from "@/components/ui/Icon";
-import { Logo } from "@/components/ui/Logo";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { MAX_NAME_LENGTH } from "@/lib/config";
 import { buildDeviceOptions, pickSelectedDevice, type DeviceOption } from "@/lib/devices";
@@ -18,8 +18,8 @@ import { MediaProblemPanel } from "./MediaProblemPanel";
 import { supportsSpeakerSelection, useMediaDeviceList, usePreviewMedia } from "./usePreviewMedia";
 
 /**
- * 會前預覽：左邊是自己的鏡頭畫面（名字在左上、麥克風／鏡頭圓鈕在下方中間）與三個裝置選單；
- * 右邊「準備好加入了嗎？」、名字欄位、「立即加入」。
+ * 會前預覽：左邊是自己的鏡頭畫面（名字在左下、麥克風／鏡頭方形按鈕在右下）；
+ * 右邊「準備好加入了嗎？」、名字欄位、三個裝置選單（直排）、「立即加入」。左上角沒有 logo，右上角是目前時間。
  * 第一次進來時瀏覽器會詢問鏡頭和麥克風權限；開關與裝置選擇記在 localStorage。
  */
 export function PreJoin({
@@ -79,7 +79,7 @@ export function PreJoin({
     saveDisplayName(value);
   }
 
-  /** 按預覽畫面上的圓鈕：開關；有問題（例如沒權限）時改成重試。 */
+  /** 按預覽畫面上的按鈕：開關；有問題（例如沒權限）時改成重試。 */
   function toggle(kind: MediaKind) {
     const key = kind === "audio" ? "micOn" : "camOn";
     if (media.problems[kind]) {
@@ -107,24 +107,26 @@ export function PreJoin({
   const problemGroups = groupMediaProblems(media.problems);
 
   return (
-    <div className="flex min-h-dvh flex-col">
-      <header className="flex h-16 shrink-0 items-center px-4">
-        <Logo />
+    <div className="paper-grid flex min-h-dvh flex-col">
+      {/* 右上角的目前時間（和首頁同一個位置，2026-11-14 使用者要求每一頁都有）。
+          這一列原本放 logo（已拿掉），高度沒變，下面的內容位置不會動。 */}
+      <header className="flex h-[72px] shrink-0 items-center justify-end px-6 sm:px-10">
+        <HomeClock />
       </header>
 
-      <main className="flex flex-1 items-center justify-center px-6 pt-4 pb-16">
-        <div className="flex w-full items-center justify-center gap-x-16 gap-y-10 max-lg:flex-col">
-          <section className="flex w-full max-w-[680px] flex-col items-center 2xl:max-w-[880px]">
+      <main className="flex flex-1 items-center justify-center px-6 pt-2 pb-16 sm:px-10">
+        <div className="grid w-full max-w-[1120px] items-center gap-x-12 gap-y-10 lg:grid-cols-[minmax(0,1.5fr)_minmax(300px,0.72fr)] 2xl:max-w-[1320px]">
+          <section className="flex w-full min-w-0 flex-col max-lg:mx-auto max-lg:max-w-[680px]">
             <div
               data-testid="prejoin-preview"
               data-camera-device={media.videoTrack ? media.activeIds.video : undefined}
               data-mic-device={media.audioTrack ? media.activeIds.audio : undefined}
-              className="relative aspect-video w-full overflow-hidden rounded-xl bg-preview-off"
+              className="relative aspect-video w-full overflow-hidden rounded-[24px] bg-ink ring-1 ring-ink/15"
             >
               {media.videoTrack && camOn ? (
                 <PreviewVideo track={media.videoTrack} />
               ) : (
-                <div className="absolute inset-0 grid place-items-center px-6 text-center text-2xl text-white">
+                <div className="absolute inset-0 grid place-items-center px-6 pb-10 text-center text-xl text-cream">
                   {prefs === null
                     ? ""
                     : media.problems.video
@@ -135,23 +137,23 @@ export function PreJoin({
                 </div>
               )}
               {name.trim() && (
-                <span className="absolute top-4 left-4 max-w-[calc(100%-2rem)] truncate text-base font-medium text-white [text-shadow:0_1px_2px_rgb(0_0_0/0.5)]">
+                <span className="absolute bottom-4 left-4 max-w-[calc(100%-10rem)] truncate rounded-lg bg-black/55 px-2.5 py-1.5 text-sm leading-5 font-medium text-white backdrop-blur-sm">
                   {name.trim()}
                 </span>
               )}
-              <div className="absolute inset-x-0 bottom-4 flex justify-center gap-6">
+              <div className="absolute right-4 bottom-4 flex gap-2">
                 <PreviewToggle
                   on={micOn}
                   onIcon="mic"
-                  offIcon="mic_off"
+                  offIcon="mic-off"
                   label={micOn ? strings.preJoin.turnOffMic : strings.preJoin.turnOnMic}
                   disabled={prefs === null}
                   onClick={() => toggle("audio")}
                 />
                 <PreviewToggle
                   on={camOn}
-                  onIcon="videocam"
-                  offIcon="videocam_off"
+                  onIcon="camera"
+                  offIcon="camera-off"
                   label={camOn ? strings.preJoin.turnOffCamera : strings.preJoin.turnOnCamera}
                   disabled={prefs === null}
                   onClick={() => toggle("video")}
@@ -162,46 +164,47 @@ export function PreJoin({
             {problemGroups.map((group) => (
               <MediaProblemPanel key={group.problem} group={group} className="mt-4" />
             ))}
-
-            <div className="mt-4 flex flex-wrap justify-center gap-3">
-              <DevicePill
-                icon="mic"
-                kind={strings.preJoin.microphone}
-                options={micOptions}
-                value={selected.micId}
-                onChange={(id) => changeDevice("audio", id)}
-              />
-              <DevicePill
-                icon="volume_up"
-                kind={strings.preJoin.speaker}
-                options={speakerOptions}
-                value={selected.speakerId}
-                onChange={(id) => id && onChangePrefs({ speakerId: id })}
-              />
-              <DevicePill
-                icon="videocam"
-                kind={strings.preJoin.camera}
-                options={cameraOptions}
-                value={selected.camId}
-                onChange={(id) => changeDevice("video", id)}
-              />
-            </div>
           </section>
 
-          <section className="flex w-full max-w-[340px] shrink-0 flex-col items-center text-center">
-            <h1 className="text-[28px] leading-9 text-on-surface">{strings.preJoin.title}</h1>
-            <form onSubmit={submit} className="mt-7 flex w-full flex-col items-center">
+          <section className="flex w-full min-w-0 flex-col max-lg:mx-auto max-lg:max-w-[480px]">
+            <h1 className="font-display text-[32px] leading-10 font-black text-ink">
+              {strings.preJoin.title}
+            </h1>
+            <form onSubmit={submit} className="mt-7 flex w-full flex-col">
               <NameField value={name} onChange={changeName} />
+              <div className="mt-4 flex flex-col gap-2.5">
+                <DeviceSelect
+                  icon="mic"
+                  kind={strings.preJoin.microphone}
+                  options={micOptions}
+                  value={selected.micId}
+                  onChange={(id) => changeDevice("audio", id)}
+                />
+                <DeviceSelect
+                  icon="speaker"
+                  kind={strings.preJoin.speaker}
+                  options={speakerOptions}
+                  value={selected.speakerId}
+                  onChange={(id) => id && onChangePrefs({ speakerId: id })}
+                />
+                <DeviceSelect
+                  icon="camera"
+                  kind={strings.preJoin.camera}
+                  options={cameraOptions}
+                  value={selected.camId}
+                  onChange={(id) => changeDevice("video", id)}
+                />
+              </div>
               <button
                 type="submit"
                 disabled={!canJoin}
                 aria-busy={joining || undefined}
-                className="state-layer focus-ring mt-6 h-13 w-[240px] rounded-full bg-primary text-base font-medium text-on-primary disabled:bg-on-surface/12 disabled:text-on-surface/38 aria-busy:cursor-progress"
+                className="state-layer focus-ring stamp mt-8 h-14 w-full rounded-2xl bg-ink text-lg font-semibold text-on-ink disabled:bg-ink/12 disabled:text-ink/40 aria-busy:cursor-progress"
               >
                 {joining ? strings.preJoin.joining : strings.preJoin.joinNow}
               </button>
               {error && (
-                <p role="alert" className="mt-4 max-w-[300px] text-sm text-error">
+                <p role="alert" className="mt-5 text-sm text-danger">
                   {error}
                 </p>
               )}
@@ -251,6 +254,7 @@ function PreviewVideo({ track }: { track: LocalVideoTrack }) {
   );
 }
 
+/** 預覽畫面右下的方形按鈕：開著是半透明的深色，關著是朱紅。 */
 function PreviewToggle({
   on,
   onIcon,
@@ -273,8 +277,8 @@ function PreviewToggle({
         aria-label={label}
         disabled={disabled}
         onClick={onClick}
-        className={`state-layer focus-ring grid size-14 place-items-center rounded-full text-white [--focus-ring:var(--color-active)] ${
-          on ? "border border-white" : "bg-hangup"
+        className={`state-layer focus-ring grid size-12 place-items-center rounded-[14px] text-white [--focus-ring:var(--color-honey)] ${
+          on ? "border border-white/30 bg-black/50 backdrop-blur-sm" : "bg-seal"
         }`}
       >
         <Icon name={on ? onIcon : offIcon} />
@@ -286,29 +290,26 @@ function PreviewToggle({
 function NameField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const id = useId();
   return (
-    <div className="relative w-full max-w-[300px]">
+    <div className="w-full">
+      <label htmlFor={id} className="mb-2 block text-[13px] leading-5 font-semibold text-ink-soft">
+        {strings.preJoin.nameLabel}
+      </label>
       <input
         id={id}
         type="text"
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        placeholder=" "
         required
         maxLength={MAX_NAME_LENGTH}
         autoComplete="name"
-        className="peer h-14 w-full rounded-[4px] border border-outline bg-transparent px-4 text-base text-on-surface outline-none hover:border-on-surface focus:border-primary focus:shadow-[inset_0_0_0_1px_var(--color-primary)]"
+        className="h-13 w-full rounded-xl border border-line-strong bg-card px-4 text-base text-ink outline-none hover:border-ink focus:border-ink focus:shadow-[0_0_0_3px_rgb(28_26_23/0.1)]"
       />
-      <label
-        htmlFor={id}
-        className="pointer-events-none absolute top-0 left-3 -translate-y-1/2 bg-surface px-1 text-xs leading-4 text-on-surface-variant transition-all peer-placeholder-shown:top-1/2 peer-placeholder-shown:text-base peer-focus:top-0 peer-focus:text-xs peer-focus:text-primary"
-      >
-        {strings.preJoin.nameLabel}
-      </label>
     </div>
   );
 }
 
-function DevicePill<T extends string>({
+/** 裝置選單（麥克風、喇叭、鏡頭各一個，直排）。 */
+function DeviceSelect<T extends string>({
   icon,
   kind,
   options,
@@ -324,26 +325,26 @@ function DevicePill<T extends string>({
   const selected = options.find((option) => option.value === value) ?? options[0];
   const label = strings.preJoin.deviceLabel(kind, selected?.label ?? "");
   return (
-    // 選單按鈕寬度有限、裝置名稱常被截斷：滑鼠提示顯示完整名稱。
-    <Tooltip label={label} tone="dark">
-    <Dropdown
-      options={options}
-      value={value}
-      onChange={onChange}
-      menuLabel={kind}
-      triggerLabel={label}
-      triggerClassName="state-layer focus-ring flex h-8 w-[168px] items-center gap-1.5 rounded-full border border-outline-variant pr-1 pl-3 text-sm text-on-surface-variant aria-expanded:bg-selected-light"
-      renderTrigger={({ selected: current }) => (
-        <>
-          <Icon name={icon} size={20} />
-          <span className="min-w-0 flex-1 truncate text-left">{current?.label}</span>
-          <Icon name="arrow_drop_down" size={20} />
-        </>
-      )}
-      menuClassName="overflow-y-auto rounded-lg bg-surface py-2 shadow-[0_2px_6px_2px_rgb(0_0_0/0.15),0_1px_2px_rgb(0_0_0/0.3)] outline-none"
-      optionClassName="flex h-12 items-center px-4 text-sm text-on-surface not-aria-selected:data-active:bg-on-surface/8 aria-selected:bg-selected-light"
-      menuMinWidth={280}
-    />
+    // 裝置名稱太長會被截斷：滑鼠提示顯示完整名稱。
+    <Tooltip label={label} tone="dark" className="w-full">
+      <Dropdown
+        options={options}
+        value={value}
+        onChange={onChange}
+        menuLabel={kind}
+        triggerLabel={label}
+        triggerClassName="state-layer focus-ring flex h-12 w-full min-w-0 items-center gap-3 rounded-xl border border-line bg-card/70 pr-3 pl-3.5 text-sm text-ink aria-expanded:border-ink"
+        renderTrigger={({ selected: current }) => (
+          <>
+            <Icon name={icon} size={20} className="text-ink-soft" />
+            <span className="min-w-0 flex-1 truncate text-left">{current?.label}</span>
+            <Icon name="chevron-down" size={18} className="text-ink-soft" />
+          </>
+        )}
+        menuClassName="overflow-y-auto rounded-[14px] border border-line bg-card p-1.5 shadow-[0_16px_40px_rgb(28_26_23/0.18)] outline-none"
+        optionClassName="flex h-11 shrink-0 items-center rounded-lg px-3 text-sm text-ink not-aria-selected:data-active:bg-ink/7 aria-selected:bg-ink aria-selected:text-on-ink"
+        menuMinWidth={280}
+      />
     </Tooltip>
   );
 }

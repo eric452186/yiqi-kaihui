@@ -21,7 +21,9 @@ interface MenuPosition {
   maxHeight: number;
 }
 
-const OPTION_HEIGHT = 48;
+// 選項高度（h-11）與選單自己的上下留白＋框線（p-1.5＋1px 框線）：用來估計選單要多高。
+const OPTION_HEIGHT = 44;
+const MENU_CHROME = 14;
 const VIEWPORT_MARGIN = 8;
 
 export function Dropdown<T extends string>({
@@ -73,7 +75,7 @@ export function Dropdown<T extends string>({
     const rect = trigger.getBoundingClientRect();
     const spaceBelow = window.innerHeight - rect.bottom - reservedBottom - VIEWPORT_MARGIN;
     const spaceAbove = rect.top - VIEWPORT_MARGIN;
-    const wanted = Math.min(maxMenuHeight, options.length * OPTION_HEIGHT + 16);
+    const wanted = Math.min(maxMenuHeight, options.length * OPTION_HEIGHT + MENU_CHROME);
     const below = spaceBelow >= wanted || spaceBelow >= spaceAbove;
     const width = Math.max(rect.width, menuMinWidth);
     const left = Math.max(

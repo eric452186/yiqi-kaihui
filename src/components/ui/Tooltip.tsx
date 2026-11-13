@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type FocusEvent, type PointerEvent, type ReactNode } from "react";
 
 /**
- * 滑鼠提示文字（Meet 風格的 Material 3 plain tooltip，階段 5）：滑鼠停在按鈕上 0.5 秒，或用鍵盤
+ * 滑鼠提示文字（階段 5；2026-11-14 改成「墨紙」風格的小方塊）：滑鼠停在按鈕上 0.5 秒，或用鍵盤
  * 移到按鈕上時出現；移開、按下或按 Esc 就消失。只用在只有圖示的按鈕（與裝置選單：顯示完整名稱）。
  * 按鈕本身已有 aria-label（同一段文字），所以提示只給眼睛看（aria-hidden），螢幕閱讀器不會念兩次。
  */
@@ -22,9 +22,9 @@ const ALIGN = {
 } as const;
 
 const TONE = {
-  // 會議室（深色背景）用淺色提示；淺色頁面（首頁、會前預覽）用深色提示。
-  light: "bg-on-dark text-on-surface",
-  dark: "bg-inverse text-on-inverse",
+  // 會議室（深色背景）用紙色提示；淺色頁面（首頁、會前預覽）用墨色提示。
+  light: "bg-cream text-ink",
+  dark: "bg-ink text-on-ink",
 } as const;
 
 export function Tooltip({
@@ -89,7 +89,7 @@ export function Tooltip({
         <span
           aria-hidden="true"
           data-testid="tooltip"
-          className={`pointer-events-none absolute z-50 rounded-[4px] px-2 py-1 text-xs leading-4 font-medium whitespace-nowrap shadow-[0_1px_3px_rgb(0_0_0/0.3)] ${PLACEMENT[placement]} ${ALIGN[align]} ${TONE[tone]}`}
+          className={`pointer-events-none absolute z-50 rounded-lg px-2.5 py-1.5 text-xs leading-4 font-semibold whitespace-nowrap shadow-[0_6px_16px_rgb(0_0_0/0.28)] ${PLACEMENT[placement]} ${ALIGN[align]} ${TONE[tone]}`}
         >
           {label}
         </span>

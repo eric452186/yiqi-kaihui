@@ -3,15 +3,16 @@
  * 用在視訊格子（鏡頭關閉時）與字幕區。
  */
 
+// 「墨紙」風格的頭像色盤（2026-11-14）：偏暖、偏沉的顏色，放在深色會議室裡不刺眼。
 export const AVATAR_COLORS = [
-  "#ab47bc", // 預設紫（docs/reference/README.md）
-  "#5c6bc0",
-  "#0288d1",
-  "#00897b",
-  "#7cb342",
-  "#f4511e",
-  "#d81b60",
-  "#6d4c41",
+  "#c8553d", // 柿
+  "#b07d2b", // 琥珀
+  "#5d7a3a", // 橄欖
+  "#2f7d6b", // 松綠
+  "#2c6e91", // 靛青
+  "#5a5fb0", // 藤紫
+  "#9a4f8c", // 梅紫
+  "#7a5a44", // 茶
 ] as const;
 
 export function avatarColor(seed: string): string {

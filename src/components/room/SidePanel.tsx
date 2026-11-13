@@ -5,7 +5,8 @@ import { Icon } from "@/components/ui/Icon";
 import { Tooltip } from "@/components/ui/Tooltip";
 
 /**
- * 會議室右側的深色面板外框：標題列（標題、標籤、關閉）＋內容。
+ * 會議室右側的面板外框：貼著右邊、從上到下一整條的抽屜（窄螢幕時改成蓋在畫面上的卡片），
+ * 標題列（標題、標籤、關閉）＋內容。
  * 打開時焦點移到面板（螢幕閱讀器念出標題，下一個 Tab 是關閉鈕）；Esc 關閉由會議室處理。
  */
 export function SidePanel({
@@ -33,10 +34,10 @@ export function SidePanel({
       ref={panelRef}
       tabIndex={-1}
       aria-labelledby={titleId}
-      className="scrollbar-thin my-4 mr-4 flex w-[360px] shrink-0 flex-col overflow-y-auto rounded-2xl bg-panel text-on-dark outline-none max-md:fixed max-md:inset-x-2 max-md:top-2 max-md:bottom-20 max-md:z-30 max-md:m-0 max-md:w-auto"
+      className="scrollbar-thin flex w-[380px] shrink-0 flex-col overflow-y-auto border-l border-line-dark bg-panel text-cream outline-none max-md:fixed max-md:inset-x-2 max-md:top-2 max-md:bottom-22 max-md:z-30 max-md:w-auto max-md:rounded-[20px] max-md:border"
     >
-      <header className="flex shrink-0 items-center gap-3 py-4 pr-3 pl-6">
-        <h2 id={titleId} className="min-w-0 flex-1 truncate text-[22px] leading-7">
+      <header className="flex shrink-0 items-center gap-3 border-b border-line-dark py-3.5 pr-3 pl-6">
+        <h2 id={titleId} className="min-w-0 flex-1 truncate font-display text-xl leading-8 font-bold">
           {title}
         </h2>
         {badge}
@@ -45,7 +46,7 @@ export function SidePanel({
             type="button"
             aria-label={closeLabel}
             onClick={onClose}
-            className="state-layer focus-ring grid size-10 place-items-center rounded-full text-on-dark"
+            className="state-layer focus-ring grid size-10 place-items-center rounded-xl text-cream-soft"
           >
             <Icon name="close" />
           </button>

@@ -28,6 +28,7 @@ import { DebugPanel } from "./DebugPanel";
 import { DetailsPanel } from "./DetailsPanel";
 import { SelfView } from "./ParticipantTile";
 import { ReadyCard } from "./ReadyCard";
+import { RoomHeader } from "./RoomHeader";
 import { RoomNotices, type RoomNotice } from "./RoomNotices";
 import { TranslationPanel } from "./TranslationPanel";
 import { useDeviceRecovery, type DeviceRecoveryEvent } from "./useDeviceRecovery";
@@ -46,8 +47,10 @@ const DEVICE_NOTICE_MS = 8000;
 
 /**
  * 會議室（LiveKit 的真實參與者）。
+ * - 版面（2026-11-14「墨紙」風格）：左邊是主畫面（上方細列、視訊區、字幕區、底部浮動工具列），
+ *   右邊是打開時才出現、從上到下一整條的側邊面板。
  * - 遠端參與者排成格子；翻譯 Agent 是隱藏的參與者，不顯示格子。
- * - 有遠端參與者時自己的畫面在右下角；只有自己時，自己的畫面放大在中間（同 Meet）。
+ * - 有遠端參與者時自己的畫面在右下角；只有自己時，自己的畫面放大在中間。
  * - 階段 3：「你偏好的語言」寫進 participant attributes 的 lang 並記在 localStorage；
  *   聽原聲還是 AI 譯音由 useTranslationRouting 照「語言規則」決定（RoomAudioRenderer 在
  *   MeetingClient，只播訂閱的聲音）；講者格子顯示「翻譯自Z」或「無法翻譯」；?debug=1 顯示除錯面板。
@@ -294,49 +297,48 @@ export function Room({
   const alone = people.length === 0;
 
   return (
-    <div className="fixed inset-0 flex flex-col overflow-hidden bg-room text-on-dark [--focus-ring:var(--color-active)]">
-      <div className="flex min-h-0 flex-1">
-        <div className="flex min-w-0 flex-1 flex-col">
-          <div className="relative min-h-0 flex-1 p-4">
-            <VideoGrid
-              participants={alone ? [localParticipant] : people}
-              translationChips={translationChips}
-              translatedVoices={translatedVoices}
-            />
-            {!alone && <SelfView participant={localParticipant} className="absolute right-4 bottom-4" />}
-          </div>
-          {translationOn && <CaptionsArea segments={captions.segments} />}
+    <div className="fixed inset-0 flex overflow-hidden bg-room text-cream [--focus-ring:var(--color-honey)]">
+      {/* 主畫面：提示、準備就緒卡片、除錯面板都疊在這一欄上（不會跑到側邊面板底下） */}
+      <div className="relative flex min-w-0 flex-1 flex-col">
+        <RoomHeader code={code} />
+        <div className="relative min-h-0 flex-1 px-3 pb-1">
+          <VideoGrid
+            participants={alone ? [localParticipant] : people}
+            translationChips={translationChips}
+            translatedVoices={translatedVoices}
+          />
+          {!alone && <SelfView participant={localParticipant} className="absolute right-6 bottom-4" />}
         </div>
+        {translationOn && <CaptionsArea segments={captions.segments} />}
 
-        {panel === "translation" && (
-          <TranslationPanel lang={lang} onChangeLang={changeLang} onClose={closePanel} />
+        <ControlBar
+          micOn={mic.enabled}
+          camOn={cam.enabled}
+          micPending={mic.pending}
+          camPending={cam.pending}
+          translationOn={translationOn}
+          translationPanelOpen={panel === "translation"}
+          detailsOpen={panel === "details"}
+          translationButtonRef={translationButtonRef}
+          detailsButtonRef={detailsButtonRef}
+          onToggleMic={() => void mic.toggle()}
+          onToggleCam={() => void cam.toggle()}
+          onToggleTranslation={() => togglePanel("translation")}
+          onToggleDetails={() => togglePanel("details")}
+          onLeave={() => onLeave({ micOn: mic.enabled, camOn: cam.enabled })}
+        />
+
+        <RoomNotices notices={notices} aboveCaptions={translationOn} />
+        {readyCardOpen && <ReadyCard meetingUrl={meetingUrl} onClose={onCloseReadyCard} />}
+        {debug && (
+          <DebugPanel myLang={lang} me={localParticipant} people={people} routing={routing} />
         )}
-        {panel === "details" && <DetailsPanel meetingUrl={meetingUrl} onClose={closePanel} />}
       </div>
 
-      <ControlBar
-        code={code}
-        micOn={mic.enabled}
-        camOn={cam.enabled}
-        micPending={mic.pending}
-        camPending={cam.pending}
-        translationOn={translationOn}
-        translationPanelOpen={panel === "translation"}
-        detailsOpen={panel === "details"}
-        translationButtonRef={translationButtonRef}
-        detailsButtonRef={detailsButtonRef}
-        onToggleMic={() => void mic.toggle()}
-        onToggleCam={() => void cam.toggle()}
-        onToggleTranslation={() => togglePanel("translation")}
-        onToggleDetails={() => togglePanel("details")}
-        onLeave={() => onLeave({ micOn: mic.enabled, camOn: cam.enabled })}
-      />
-
-      <RoomNotices notices={notices} aboveCaptions={translationOn} />
-      {readyCardOpen && <ReadyCard meetingUrl={meetingUrl} onClose={onCloseReadyCard} />}
-      {debug && (
-        <DebugPanel myLang={lang} me={localParticipant} people={people} routing={routing} />
+      {panel === "translation" && (
+        <TranslationPanel lang={lang} onChangeLang={changeLang} onClose={closePanel} />
       )}
+      {panel === "details" && <DetailsPanel meetingUrl={meetingUrl} onClose={closePanel} />}
     </div>
   );
 }
