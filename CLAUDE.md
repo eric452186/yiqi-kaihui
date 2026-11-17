@@ -140,7 +140,7 @@ GEMINI_API_KEY=
 | **重新部署網站**（Vercel；專案記在 `.vercel/`，不進 git） | `npx --yes vercel@65.14.0 deploy --prod --yes`（先跑 `pnpm test:web`） | 階段 6：約 2 分鐘（上傳 115 個檔案、Vercel 建置約 1 分鐘）→ https://yiqi-kaihui.vercel.app；2026-11-14 介面改版：116 個檔案，正常 |
 | 只看會上傳哪些檔案（不部署） | `npx --yes vercel@65.14.0 deploy --dry`（加 `--json` 有完整清單） | 115 個檔案、1.6 MB；`.env.local`、`translator/` 等不上傳（`.vercelignore`） |
 | **重新部署 Agent**（LiveKit Cloud；專案與 Agent ID 記在 `translator/livekit.toml`） | `cd translator && lk agent deploy`（先跑 `pnpm test:agent`） | 第一次是 `lk agent create --project shixunhuiyifanyixitong --region ap-south --secrets-file .env.local --yes .`（階段 6，建置約 2 分鐘） |
-| 雲端 Agent 的狀態／紀錄 | `cd translator && lk agent status`／`lk agent logs`（紀錄會一直跟著印，要自己停）；`lk agent secrets` 只列名稱 | 階段 6：Running、ap-south；secrets 只有 `GEMINI_API_KEY` |
+| 雲端 Agent 的狀態／紀錄 | `cd translator && lk agent status`／`lk agent logs`（紀錄會一直跟著印，要自己停）；`lk agent secrets` 只列名稱 | 階段 6：Running、ap-south；secrets 只有 `GEMINI_API_KEY`。閒置時是 Sleeping（replicas 0/1/1），這時 `lk agent logs` 看不到之前的紀錄（2026-11-18） |
 | 換雲端 Agent 的 Gemini 金鑰 | `cd translator && lk agent update-secrets --secrets-file .env.local`（Agent 滾動重啟） | 尚未執行 |
 | 換 Vercel 上的 LiveKit 變數 | `vercel env update <名稱> --environment production --yes`（值從 stdin 給，不要寫在指令裡），再重新部署網站 | 階段 6 用 `vercel env add … --sensitive` 建立 |
 | 在另一台電腦第一次部署網站 | `npx --yes vercel@65.14.0 login`，再 `npx --yes vercel@65.14.0 link --yes --project yiqi-kaihui --scope julian-f2c3` | `link` 會在根目錄 `.env.local` 加一行 `VERCEL_OIDC_TOKEN`（網站用不到，刪掉） |
@@ -189,7 +189,7 @@ GEMINI_API_KEY=
 （2026-11-10 階段 0、1 實測；之後的階段繼續補充）
 
 ### 本機環境
-- macOS 27.2（Apple Silicon）。Node.js v26.13.0（Homebrew `node`）、npm 11.20.0；pnpm 由 corepack（Homebrew `corepack` 0.36.0）依 package.json 的 `packageManager: pnpm@10.18.0` 自動使用 10.18.0；uv 0.13.5；Python 3.13.17（uv 管理，`translator/.venv`，與 translator/Dockerfile 的 3.13 一致）；git 2.39.5；LiveKit CLI `lk` 2.19.3（Homebrew）；Google Chrome 157。
+- macOS 27.2（Apple Silicon）。Node.js v26.13.0（Homebrew `node`）、npm 11.20.0；pnpm 由 corepack（Homebrew `corepack` 0.36.0）依 package.json 的 `packageManager: pnpm@10.18.0` 自動使用 10.18.0；uv 0.13.5；Python 3.13.17（uv 管理，`translator/.venv`，與 translator/Dockerfile 的 3.13 一致）；git 2.39.5；LiveKit CLI `lk` 2.19.4（Homebrew；階段 6 從 2.19.3 升級）；Google Chrome 157。
 - 網站套件：next 16.3.8（Turbopack）、react／react-dom 19.2.4、livekit-client 2.19.0、@livekit/components-react 2.9.21、@livekit/components-styles 1.2.0、livekit-server-sdk 2.15.3、typescript 5.9.3、eslint 9.39.4。
 - Agent 套件：livekit-agents 1.5.11、livekit（rtc）1.1.8、websockets 16.0、python-dotenv 1.2.2、google-genai 2.5.0（有裝，但範例沒用 SDK）。
 
@@ -526,6 +526,7 @@ GEMINI_API_KEY=
   - **兩個網頁在 0.1 秒內同時請求叫回 Agent，伺服器派了兩次**（「30 秒內派過」的檢查在兩個同時的請求之間來不及生效），雲端收到兩個工作；後到的那個照重複 Agent 檢查自己離開（log「another translator agent … leaving」），聽者沒有受影響。網頁每人隨機延遲 0–3 秒才請求，這次剛好很接近。
   - Gemini 費用約 NT$2。
 - **本機 Agent 和雲端 Agent 同時在線時的派送**（暫存腳本 `dispatch-test.mjs`，不花 Gemini）：開 `pnpm run dev:agent`（本機 worker 註冊在 Japan），用 LiveKit API 建 8 個空房間、各派送一次 `gemini-translator` → **8 次全部派給本機**，雲端（India South）0 次。看起來 LiveKit 先派給和房間同地區的 worker：台灣的會議（房間在 Japan）在本機 Agent 開著時都會交給本機。
+- **使用者用手機親自驗收（2026-11-18 回報）**：照測試步驟（電腦用 Chrome 發起會議、選繁體中文、說中文；手機關掉 Wi-Fi 改用行動網路，用手機瀏覽器開會議連結、關麥克風、選日文）測正式網址，回報「手機瀏覽器也能加入、選語言並聽到翻譯 正常」；手機切到背景沒有測。回報時雲端 Agent 已閒置睡著（`lk agent status`：Sleeping、replicas 0/1/1），`lk agent logs` 看不到那場會議的紀錄；LiveKit 的 Analytics API（每位參與者的連線資訊）要 Scale 方案，免費方案不能用，所以手機那次的網路與冷啟動時間沒有另外量到。
 
 ### 介面改版「墨紙」（2026-11-14）
 使用者要求：介面太像 Google，整個換成另一種風格，而且只能動介面。風格由 Claude 決定（使用者只說「換成另一種」），規格在「介面規格」。
@@ -568,7 +569,7 @@ GEMINI_API_KEY=
 - 部署（階段 6）照範例 README：Agent 用 `lk agent create --secrets-file .env.local`、範例的 Dockerfile；網站多了範例沒有的 `.vercelignore`（Vercel CLI 不看 `.gitignore`，範例的寫法會把 `translator/` 一起上傳，只靠 Vercel 預設排除 `.env.local`）。
 
 ## 進度
-目前階段：6（尚未開始）
+目前階段：全部完成（階段 0–6；階段 6 於 2026-11-18 驗收通過）
 
 | 階段 | 內容 | 狀態 | 完成日 | 備註 |
 |---|---|---|---|---|
@@ -578,7 +579,7 @@ GEMINI_API_KEY=
 | 3 | 語言選擇與 AI 翻譯語音 | 完成 | 2026-11-10 | commit `stage 3: language and AI voice`；6 項驗收標準自動檢查通過（`pnpm test:e2e` 6 個端對端測試，含三人翻譯：B 只聽日文譯音、C 聽原聲、Agent 移出 5 秒內備援＋自動切回、A 改日文、重新整理記住語言；194 個前端、34 個 Agent 單元測試）；echo 實測通過；使用者親自驗收通過（2026-11-10） |
 | 4 | 翻譯字幕 | 完成 | 2026-11-10 | commit `stage 4: translated captions`；4 項驗收標準自動檢查通過（`pnpm test:e2e` 6 個端對端測試，三人翻譯測試加上字幕：B 看到「A（原文語言：中文）」＋日文字幕、逐步出現、一句一段、最多 3 段、自動捲動；C 沒有字幕區；B 改繁體中文沒有字幕、聽原聲；238 個前端、63 個 Agent 單元測試）；1280×800、1920×1080 截圖和 ref-08／ref-09 比對；使用者親自驗收通過（2026-11-10） |
 | 5 | 穩定性與細節 | 完成 | 2026-11-11 | commit `stage 5: hardening`；計畫經使用者核准（Agent 自動叫回、可暫時改金鑰做自動驗證、長測 6 組翻譯），「沒聲音時不送」經使用者同意。驗收 1：e2e 整台斷網 15 秒（三人離線＋Agent 暫停）後提示重新連線、視訊／譯音／字幕自動恢復，通過；驗收 2：`pnpm test:bad-key` 通過（改聽原聲＋「無法翻譯」、改回後恢復，金鑰檔還原後和備份一樣）；驗收 3：免費層長測只有記憶體通過（額度錯誤造成中斷），使用者開通付費 Tier 1 後重跑，四項都通過（說話時最久 2.8 秒沒有譯音、0 次改播原聲、18 次換線、記憶體沒有增加，約 NT$71），補充 commit `stage 5: paid-tier long test`；驗收 4：`pnpm test:web`（267 單元＋建置＋沒有外洩＋14 e2e）、`pnpm test:agent`（158）全部通過，1280×800／1920×1080 截圖和參考圖比對過；第二次親自驗收後的修正 commit `stage 5: fixes from second hands-on check`（備援改看講者麥克風、「翻譯自Z」改用講者選的語言、等譯音講完才停止送音、譯音時的說話亮框；`pnpm test:web` 283 單元＋15 e2e、`pnpm test:agent` 185、`pnpm test:bad-key` 都通過）；修正後的 12 分鐘長測四項都通過（6 次換線都接上、最久 1.0 秒沒有譯音，約 NT$31），補強 commit `stage 5: long test after the fixes`（句子沒講完時多等到 4 秒、卡頓紀錄的分類、瀏覽器記憶體確認；`pnpm test:agent` 196、前端單元 283，端對端只重跑翻譯與關鏡頭兩個；30 分鐘長測沒有重跑）；使用者親自驗收通過（2026-11-11：照重測步驟測金鑰改錯的兩種順序、語言標示、亮框與卡頓，回報「都正常」） |
-| 6 | 部署上線 | 未開始 | | |
+| 6 | 部署上線 | 完成 | 2026-11-18 | commit `stage 6: deploy`（部署用的 `.vercelignore`、`translator/livekit.toml` 先存在 `stage 6: deployment files from 2026-11-12`，README／CLAUDE.md 的部署紀錄隨 `ui: ink-and-paper redesign, deployed 2026-11-14` 存進 git）。2026-11-12 上線：網站 https://yiqi-kaihui.vercel.app（Vercel Hobby）、翻譯 Agent `CA_2M4y27Dpuzs2`（LiveKit Cloud，ap-south）。部署前 `pnpm test:web`（283 單元＋建置＋沒有外洩＋15 e2e）、`pnpm test:agent`（196）通過；兩個 .env.local 都沒上傳（Vercel 預演與實際檔案清單、lk 原始碼的排除規則）。驗收：1. 拿到 https 正式網址，通過；2. 不同網路的兩台裝置進同一場會議、視訊正常：以使用者的手機實測為準（測試步驟是手機關 Wi-Fi 用行動網路；免費方案沒有 Analytics API，無法另外確認網路）；3. 說中文→選日文的譯音與字幕：正式網址自動檢查通過（日文譯音＋字幕、「翻譯自中文」、Agent 移出後網站自動叫回），使用者手機也聽到翻譯；4. 手機瀏覽器加入、選語言、聽到翻譯：使用者回報正常（2026-11-18）；5. LiveKit Cloud 看得到已部署的 Agent（`lk agent list`／`status`），進度表全部完成 |
 | — | 介面改版（「墨紙」風格，不屬於原本的階段） | 完成、已部署到正式網站、已 commit（`ui: ink-and-paper redesign, deployed 2026-11-14`） | 2026-11-14 | 使用者要求介面不要像 Google；看過後又逐項要求：首頁只留「發起會議」與代碼欄位、各頁的 logo 與產品名拿掉、翻譯面板的插圖與 Beta 拿掉、每頁右上角都有時間。部署前：283 個單元測試、建置、金鑰外洩檢查、15 個端對端測試（含翻譯的 4 個）全部通過；部署後在正式網址實際操作檢查 12 項都通過 |
 
 狀態：未開始／進行中／完成（完成時填日期與 commit）。
@@ -689,11 +690,12 @@ GEMINI_API_KEY=
 - 2026-11-14（使用者決定）：部署後發現準備就緒卡片的會議連結在正式網站斷成兩行，使用者選「修成一行」。只改那一列的樣式（卡片大小、位置、其他內容都不動），修好後先問使用者要不要部署。
 - 2026-11-14（使用者決定）：準備就緒卡片連結的修正，使用者選「部署上線」→ 跑不花錢的測試後部署到 Vercel 正式環境（當天第二次部署）。還是沒有 commit（使用者沒說）。
 - 2026-11-14（使用者決定）：使用者問要不要 commit，聽完說明後說「那就 commit 跟存進 git」→ 存成兩個 commit，都在 main（和之前每個階段一樣；這個專案沒有設定遠端，所以沒有、也不能 push）：`stage 6: deployment files from 2026-11-12`（`.vercelignore`、`translator/livekit.toml`，11/12 部署時新增後一直沒存）與 `ui: ink-and-paper redesign, deployed 2026-11-14`（其餘全部，含 11/12 寫進 README／CLAUDE.md 的部署紀錄）。階段 6 的進度表仍寫「未開始」（上一個對話部署後沒有做完回報與驗收），這次沒有動它。
+- 2026-11-18（階段 6）：使用者回報「手機瀏覽器也能加入、選語言並聽到翻譯 正常」→ 階段 6 標成完成，commit `stage 6: deploy`。驗收第 2 項（不同網路）以使用者照步驟（手機用行動網路）測的結果為準：LiveKit 免費方案沒有 Analytics API，回報時雲端 Agent 已睡著、`lk agent logs` 也看不到那場會議，沒有其他方法另外確認。
 
 ## 已知問題
 - 「你的會議已準備就緒」卡片的會議連結（2026-11-14 已修、已部署）：電腦寬度現在排成一行；剛按複製的 2 秒內，「已複製」出現佔了位置，連結尾端會先縮成「…」，之後恢復（複製到的仍是完整連結）；手機寬度照舊排成兩行。
 - 新介面的字幕區：較舊的字幕變淡、上緣淡出，是樣式效果；名字標籤與講者標籤用半透明深色底加模糊（`backdrop-blur`），很舊的瀏覽器不支援模糊時只是沒有模糊。
-- **免費方案的冷啟動**（階段 6）：沒有會議一陣子後，LiveKit 會關掉雲端的翻譯 Agent，下一場會議要 10–20 秒才進房（官方數字；剛部署完的自動檢查測到 3.7 秒，是因為 worker 還開著）。這段時間選了語言的人照規則聽原聲＋「無法翻譯」，Agent 一到自動切回；網頁 20 秒還沒看到 Agent 會請 `/api/translator`（30 秒內派過就不再派）。要沒有冷啟動得升級 LiveKit Ship 方案（每月 50 美元起）。
+- **免費方案的冷啟動**（階段 6）：沒有會議一陣子後，LiveKit 會關掉雲端的翻譯 Agent，下一場會議要 10–20 秒才進房（官方數字；剛部署完的自動檢查測到 3.7 秒，是因為 worker 還開著）。這段時間選了語言的人照規則聽原聲＋「無法翻譯」，Agent 一到自動切回；網頁 20 秒還沒看到 Agent 會請 `/api/translator`（30 秒內派過就不再派）。要沒有冷啟動得升級 LiveKit Ship 方案（每月 50 美元起）。閒置時 `lk agent status` 顯示 Sleeping（replicas 0/1/1）。
 - **本機開發會接走正式網站的翻譯**（階段 6）：本機的 Agent（`pnpm run dev`、`pnpm run dev:agent`、`pnpm test:e2e`／`test:web`／`test:long`／`test:bad-key` 自動啟動的）開著時，正式網站的新會議也派給這台電腦的 Agent（實測 8 次都是），用的是本機正在改的程式和本機的 `translator/.env.local`；本機 Agent 一停，那些會議的翻譯中斷，約 10 秒後網頁自動叫回（這時派給雲端）。反過來，本機測試在本機 Agent 開著時都派給本機，不受雲端影響。要完全分開需要讓本機用不同的 Agent 名稱（規格外）。
 - **LiveKit 免費 Build 方案的額度**（階段 6）：翻譯 Agent 每月 1,000 分鐘（Agent 一開會就進房，每場會議全程都算，約 16 小時的會議）、同時最多 5 場會議有翻譯、參與者每月 5,000 分鐘、下載流量 50 GB；用完就停（Agent 分鐘用完 → 大家聽原聲＋「無法翻譯」；參與者分鐘或流量用完 → 無法加入），每月 1 號重算，同一個使用者的所有免費專案共用。Vercel Hobby 只限個人、非商業用途。
 - 正式網站的 Gemini 金鑰在 LiveKit Cloud 的 agent secrets：雲端 Agent 不會重讀 `.env.local`，換金鑰要 `lk agent update-secrets`（滾動重啟）；`pnpm test:bad-key` 只驗證本機的 Agent。
@@ -706,7 +708,7 @@ GEMINI_API_KEY=
 - 講者有聲音時才送給 Gemini：聲音很小（每 0.1 秒的音量 RMS 低於 250，約 -42 dBFS）時不會送，聽者那幾秒聽不到（tx 音軌還在，不會走備援）。瀏覽器麥克風預設開自動增益，一般說話遠高於門檻；e2e 與長測用的是 macOS 合成語音；使用者親自驗收（真人麥克風，三次）沒有回報聽不到譯音的情況。
 - Gemini 在安靜時仍不停送回靜音（每組翻譯每秒約 64 KB 下載），Agent 收下後略過（Live Translate 的行為，沒辦法關掉）。
 - 「Wi-Fi 連著但沒網路」改看 WebRTC 的 ICE 狀態（約 2 秒）；真的斷網時 Chrome 要幾秒才把 ICE 標成 disconnected，這段時間沒有實測（e2e 用改寫狀態模擬）。
-- 手機瀏覽器切到背景的實際行為（iOS Safari 會暫停整個頁面）沒有在實機測過；e2e 只模擬 visibilitychange、CDP 凍結 25 秒、以及 livekit-client 收到 freeze 事件後自己斷線（會自動重新加入）。階段 6 用手機實測。
+- 手機瀏覽器切到背景的實際行為（iOS Safari 會暫停整個頁面）沒有在實機測過；e2e 只模擬 visibilitychange、CDP 凍結 25 秒、以及 livekit-client 收到 freeze 事件後自己斷線（會自動重新加入）。階段 6 的手機實測（2026-11-18 使用者回報正常）只測了加入、選語言、聽翻譯，沒有測切到背景。
 - 每場 8 人的檢查在 token API：兩個人在第 8 個名額同時加入時，可能都拿到 token（多 1 人）；LiveKit 本身的上限沒有作用。
 - livekit-client 2.19.0 有修正檔（`patches/livekit-client@2.19.0.patch`，兩個記憶體洩漏）：升級 livekit-client 時 pnpm 會提醒修正檔對不上版本，要確認新版有沒有修好、再決定刪掉或重做修正檔。
 - 同一分頁進出會議時 JS heap 會慢慢多一點（10 次約 +1.8 MB），heap snapshot 顯示是瀏覽器編譯的程式碼與樣式快取，不是留著的會議物件；重新整理頁面就歸零。
