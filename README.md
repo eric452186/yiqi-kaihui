@@ -1,95 +1,98 @@
-# 譯起開會：多語言視訊會議
+# YiQi KaiHui (譯起開會): Video Meetings with a Live AI Interpreter
 
-> **來源說明**：本專案以 LiveKit 官方範例 [livekit-examples/gemini-live-translate](https://github.com/livekit-examples/gemini-live-translate)（MIT 授權）為基礎修改，取自上游 commit [`4fe4eac`](https://github.com/livekit-examples/gemini-live-translate/commit/4fe4eac4391807c2279b4167d99906a2a3676159)（2026-10-22），授權條款見 [LICENSE](LICENSE)。範例原本的英文說明（含部署方式）在 [docs/example-README.md](docs/example-README.md)。
+**English** | [中文](README.zh-TW.md)
 
-在網頁上開視訊會議，每個人選自己想聽的語言。別人說外語時，你會聽到 **AI 翻譯的聲音**（Gemini 3.5 Live Translate，保留講者的語氣、節奏和音高），畫面下方同時出現你的語言的**字幕**。說同一種語言的人，彼此直接聽原聲。
+> A web video-meeting app for people who don't share a language: everyone picks the language they want to hear, and when someone speaks another language, a live AI interpreter (Gemini 3.5 Live Translate) says it in your language, with captions.
 
-**正式網址：https://yiqi-kaihui.vercel.app**（電腦或手機的瀏覽器打開就能用，不用安裝；iPhone 用 Safari、Android 用 Chrome）
 
----
+## Demo Video
 
-## 怎麼開會
+[![Watch the demo video (3 min 3 s)](https://img.youtube.com/vi/vCYCPbjK1s4/hqdefault.jpg)](https://www.youtube.com/watch?v=vCYCPbjK1s4)
 
-1. **發起會議**：打開 https://yiqi-kaihui.vercel.app ，按黑色的「發起會議」，會得到一個像 `abc-defg-hij` 的會議代碼。
-   要加入別人的會議：在「輸入會議代碼或連結」貼上代碼或整個連結，按「加入」。
-2. **會前預覽**：確認鏡頭畫面、選麥克風／喇叭／鏡頭，輸入名字（下次會記得），按「立即加入」。
-3. **邀請別人**：發起人進會議時，左上角會出現「你的會議已準備就緒」，按複製圖示把連結傳給對方。之後也可以按底部工具列最右邊的「會議詳細資料」（圓圈裡一個 i 的圖示）再複製。
-4. **選語言**：按底部工具列的「語音翻譯」（對話框裡有兩個箭頭的圖示），在「你偏好的語言」選一種語言。
-   - 選「原文」：大家都聽原聲、沒有字幕（預設）。
-   - 選一種語言：說其他語言的人，你會聽到翻成這種語言的 AI 譯音，畫面下方有字幕；講者的畫面右上角會顯示「翻譯自中文」之類的標籤（依講者自己選的語言；講者選「原文」時由 AI 判斷，可能不準）。
-   - 每個人自己選，不影響別人；下次開會會記得。
-5. **離開**：按紅色的「退出通話」。「你已離開會議」頁面可以按「重新加入」回到同一場，或「返回主畫面」。
+## Screenshots
 
-小提醒：
-- **請戴耳機**，避免喇叭的聲音（包括 AI 譯音）又被麥克風收進去。
-- 翻譯大約慢 3 秒，這是正常的。
-- **會議剛開始時，翻譯可能要等 10–20 秒才開始**：翻譯程式（免費方案）沒人用一陣子會自動關機，有人開會時才重新啟動。這段時間講者畫面會顯示「無法翻譯」、先聽原聲，翻譯程式一到就自動換成 AI 譯音。
-- 每場會議最多 8 個人。
-- 鍵盤也能操作：Tab 移動、Enter 按下、Esc 關閉右側面板；滑鼠停在按鈕上會出現按鈕名稱。
-
-## 畫面上的提示是什麼意思
-
-| 看到的提示 | 意思 | 要做什麼 |
+| Choosing my language | Hearing a translation, with captions | Switching the listener to Japanese |
 |---|---|---|
-| 講者畫面上「無法翻譯」 | 翻譯暫時不能用（例如會議剛開始翻譯程式還在啟動、翻譯程式重新啟動中、Gemini 額度用完或金鑰設定錯誤）：講者麥克風開著 5 秒都沒有譯音，就先改播講者的原聲 | 不用做事。網站會自動把翻譯叫回來，恢復後自動切回 AI 譯音 |
-| 「連線中斷，正在重新連線…」 | 網路斷了（或手機切到背景後被瀏覽器暫停） | 等網路恢復就會自動接回，出現「已重新連線」；斷超過 3 分鐘會到「你已離開會議」，按「重新加入」 |
-| 「麥克風已中斷連線，改用「…」」 | 麥克風被拔掉，已自動改用另一個麥克風 | 不用做事 |
-| 「找不到麥克風，接上後會自動開啟」 | 電腦上已經沒有麥克風，麥克風先關掉 | 接上麥克風就會自動打開（鏡頭也一樣） |
-| 「瀏覽器暫停了會議的聲音」 | 瀏覽器擋下自動播放 | 按旁邊的「播放聲音」 |
-| 「這場會議已滿（最多 8 人）」 | 已經有 8 個人 | 等有人離開再按「立即加入」 |
-| 「無法使用鏡頭和麥克風」 | 瀏覽器沒有允許這個網站用鏡頭／麥克風 | 照畫面上的步驟到網址列左邊的網站設定改成「允許」 |
+| ![The language panel](images/screen1.png) | ![A meeting with an AI translation and English captions](images/screen2.png) | ![The same Chinese speech translated into Japanese](images/screen3.png) |
 
-## 給管理這個專案的人
 
-日常的事都可以直接跟 Claude Code 說，不用自己打指令（括號裡是它會執行的指令）。
+## 1. The Problem and Who It Is For
 
-### 網站和翻譯 Agent 放在哪裡
-
-| | 放在哪裡 | 後台 |
-|---|---|---|
-| 網站 | Vercel（免費 Hobby 方案），專案 `yiqi-kaihui`，網址 https://yiqi-kaihui.vercel.app | https://vercel.com/dashboard → 點 yiqi-kaihui |
-| 翻譯 Agent | LiveKit Cloud Agents（印度孟買機房），LiveKit 專案 `shixunhuiyifanyixitong` | https://cloud.livekit.io → 選這個專案 → 左邊的 Agents |
-
-只分享 https://yiqi-kaihui.vercel.app 這個網址。每次部署另外產生的長網址（`yiqi-kaihui-…vercel.app`）要登入 Vercel 才打得開。
-
-### 改版後怎麼上線
-
-改好、測試通過之後，跟 Claude 說：
-
-| 想做的事 | 跟 Claude 說 |
+| | |
 |---|---|
-| 網站（畫面、文字、`src/` 裡的程式）的修改上線 | 「**重新部署網站**」（先跑前端測試，再 `npx --yes vercel@65.14.0 deploy --prod --yes`，約 2 分鐘） |
-| 翻譯 Agent（`translator/` 裡的程式）的修改上線 | 「**重新部署 Agent**」（先跑 Agent 測試，再在 translator 資料夾 `lk agent deploy`，約 3 分鐘；正在開的會議用舊版到結束（最多 1 小時），新的會議用新版） |
-| 換正式網站用的 Gemini 金鑰 | 先在 `translator/.env.local` 貼上新金鑰，再說「**更新雲端 Agent 的金鑰**」（`lk agent update-secrets --secrets-file .env.local`，翻譯 Agent 會重新啟動） |
-| 換 LiveKit 金鑰 | 先改兩個 `.env.local`，再說「更新 Vercel 的 LiveKit 環境變數，然後重新部署網站」 |
-| 看雲端翻譯 Agent 的狀態或紀錄 | 「看雲端 Agent 的狀態」（`lk agent status`、`lk agent logs`） |
+| The situation | An online meeting where people speak different languages: Taiwanese students doing a project with exchange students, or a small team with members in Taiwan, Japan and the US. |
+| Who uses it | Small groups (up to 8 people) who meet from a laptop or phone browser, with nothing to install and no account. |
+| The problem today | A bilingual person has to interpret, which is slow and tiring, or everyone reads machine-translated captions while trying to listen and talk at the same time. |
+| My goal | Everyone speaks their own language and hears the others in their own language, about 3 seconds later, with no setup. |
+| Its strengths | Each listener picks their own language (13 languages). The AI voice keeps the speaker's tone, rhythm and pitch, and captions appear with it. People who share a language hear each other's real voice. If translation fails, the app plays the original voice and switches back by itself. It is online and works on phones. |
 
-### 在自己的電腦上開發與測試
+## 2. What It Does
 
-| 想做的事 | 跟 Claude 說 |
+- Start a meeting with one click and share its link (a code like `abc-defg-hij`); others join from any browser.
+- Each person picks the language they want to hear, or "Original" (原文) for no translation.
+- When someone speaks another language, you hear a live AI interpretation in your language, and their video tile shows "Translating from Chinese" (翻譯自中文).
+- Captions in your language appear together with the AI voice, one sentence at a time.
+- If translation is not available, you hear the original voice with a "Can't translate" (無法翻譯) label, and the translation comes back automatically.
+
+## 3. How It Works
+
+### System architecture
+
+![System architecture](images/architecture.png)
+
+The web app (Next.js on Vercel) only gives each person a LiveKit access token and calls the translator back if it leaves; it never handles audio. Voice and video travel through LiveKit Cloud (WebRTC). A translator agent (Python, LiveKit Agents, also on LiveKit Cloud) joins every meeting and, for each pair of a speaker and a language that someone wants to hear, keeps one Gemini 3.5 Live Translate session open over a WebSocket. Gemini returns translated speech and text, which the agent publishes into the meeting as an audio track `tx:<speaker>:<language>` and a caption stream; each browser subscribes only to the voice it should hear.
+
+### Technologies and frameworks
+
+| | What I used |
 |---|---|
-| 在自己電腦上開來用 | 「啟動網站和翻譯 Agent」（`pnpm run dev`），然後用 Chrome 打開 http://localhost:3000。**開著的時候，正式網站的新會議也會交給這台電腦的翻譯 Agent**，用完請說「停掉網站和翻譯 Agent」 |
-| 跑網站的全部測試 | 「跑前端測試」（`pnpm test:web`：單元測試＋建置＋金鑰外洩檢查＋端對端測試，約 7 分鐘，付費層約 NT$6） |
-| 跑翻譯 Agent 的測試 | 「跑 Agent 測試」（`pnpm test:agent`） |
-| 30 分鐘長時間測試 | 「跑長測」（`pnpm test:long`，付費層約 NT$71，報告寫在 [docs/long-test-report.md](docs/long-test-report.md)） |
-| 檢查金鑰有沒有外洩 | 「檢查金鑰」（`pnpm check:secrets`） |
-| 測試金鑰錯誤時會不會改播原聲 | 「測金鑰錯誤」（`pnpm test:bad-key`，會暫時改動金鑰檔並自動還原；只測自己電腦上的翻譯 Agent） |
+| Language | TypeScript (web app), Python 3.13 (translator agent) |
+| Speech models and APIs | Gemini 3.5 Live Translate (`gemini-3.5-live-translate-preview`) through the Gemini Live API: speech-to-speech translation, plus transcripts of the speech and of the translation |
+| LLM, agent or RAG | A real-time translator agent built with LiveKit Agents (no RAG) |
+| User interface | Next.js 16, React 19, Tailwind CSS 4, LiveKit React hooks; my own "ink and paper" design |
+| Other libraries and tools | LiveKit Cloud (WebRTC), livekit-client, livekit-server-sdk, websockets, Vitest, Playwright, pytest, ruff, pnpm, uv |
+| Where it runs | Web app on Vercel; translator agent on LiveKit Cloud Agents (Mumbai region); developed on a MacBook Air |
 
-**金鑰**：放在根目錄的 `.env.local`（LiveKit）與 `translator/.env.local`（LiveKit＋Gemini），都不會上傳到 git、Vercel 或 LiveKit 的程式碼。用 Code 分頁的檔案窗格打開來貼，不要貼在對話裡。
-- 自己電腦上的翻譯 Agent：改了 Gemini 金鑰，幾秒內就會用新的，不用重新啟動。
-- 正式網站：網站的 LiveKit 金鑰存在 Vercel 專案的環境變數，翻譯 Agent 的 Gemini 金鑰存在 LiveKit Cloud（部署時從 `translator/.env.local` 加密上傳）。**只改 `.env.local` 不會影響正式網站**，要照上面「改版後怎麼上線」更新。
+### The hardest part
 
-**額度與費用**（2026-11-12 的資料，以各家後台顯示的為準）：
-- **網站（Vercel Hobby 方案）**：免費，但**只限個人、非商業用途**。聲音和影像不經過 Vercel，網站只負責進會議前發通行證、叫回翻譯程式，一般使用碰不到免費額度（每月 100 GB 流量、100 萬次呼叫）。
-- **會議與翻譯程式（LiveKit Cloud 免費 Build 方案）**：
-  - 翻譯 Agent 每月 1,000 分鐘：**每場會議從開始到結束都算**（翻譯程式一開會就進來，不管有沒有人選語言），大約 16 小時的會議。
-  - 同時最多 5 場會議有翻譯；參與者每月 5,000 分鐘（3 個人開 1 小時＝180 分鐘）；下載流量每月 50 GB（視訊最吃流量）。
-  - 免費方案用完就停、不會收費：翻譯分鐘用完時大家改聽原聲並看到「無法翻譯」；參與者分鐘或流量用完時無法加入會議。每月 1 號重新計算；同一個帳號的所有免費專案共用這份額度。
-  - 冷啟動：沒人用一陣子後，下一場會議的翻譯要晚 10–20 秒才開始。
-  - 不夠用或不想等冷啟動：升級 Ship 方案（每月 50 美元起：翻譯 Agent 每月 5,000 分鐘、同時 20 場，而且翻譯程式一直開著、沒有冷啟動）。用量在 LiveKit 後台看。
-- **Gemini Live Translate**（翻譯本身，和自己電腦上的翻譯 Agent 用同一把付費金鑰）：依送過去的聲音計算：每組翻譯（一位講者翻成一種語言）在講者**說話時**約每秒 50 個 token（聽進去、翻出來各約 25）。講者說完、AI 譯音也講完後（通常說完後 4–5 秒），翻譯 Agent 就不再送聲音，安靜的時間不算用量。
-  - **免費層**：有額度上限，30 分鐘長測（3 人各說一種語言、同時 6 組翻譯）大約每 5 分鐘有一組出現「無法翻譯」（先聽原聲），15–46 秒後自動恢復。
-  - **付費層**（目前已開通 Tier 1，預付）：同樣的長測完全沒有中斷，費用約 2.2 美元（約 NT$71）；每組翻譯每分鐘說話約 0.037 美元。預付餘額用完時會出現「無法翻譯」，到 Google AI Studio 加值即可。正式開會建議用付費層。
-- 端對端測試和長測會用到真的 LiveKit 與 Gemini（付費層會扣錢）：長測 30 分鐘約 NT$71、前端全部測試（`pnpm test:web`）一次約 NT$6。
+To save cost, the agent sends audio to Gemini only while someone is speaking. At first it stopped 2 seconds after the speaker finished, and in hands-on tests the translation sometimes stopped in the middle of a sentence for several seconds. Tests with about 60 sessions sent straight to Gemini showed why: Gemini holds back the last words until it receives more audio. Now the agent keeps sending until the translated voice has been quiet for 1.5 seconds (4 seconds if the sentence has not ended) and only then sends `audioStreamEnd`; after this change all 13 test sentences came out in one piece. Two more hard parts: Gemini ends each session about every 9 minutes, so the agent opens a new one with a resumption handle and switches over during a pause; and LiveKit only tells you who is speaking if you subscribe to that person, so the "Can't translate" fallback watches the speaker's microphone instead.
 
-**更多說明**：規格、進度、技術細節與已知問題都在 [CLAUDE.md](CLAUDE.md)。
+## 4. Results
+
+- **What works well**: In a 30-minute test with three people speaking Chinese, English and Japanese (six translations at once, paid Gemini tier), the app never had to fall back to the original voice, the longest gap while someone was speaking was 2.8 s, all 18 session switches happened during pauses, and the agent's memory did not grow. A 12-minute test after later fixes had a longest gap of 1.0 s. Phone browsers (tested on mobile data) can join, pick a language and hear the translation. Full report (in Chinese): [docs/long-test-report.md](docs/long-test-report.md).
+- **What does not work yet, and why**:
+  - On the free Gemini tier, six translations at once hit the quota limits, and some translations stop for 15–46 s (the app falls back to the original voice), so real meetings need a paid key.
+  - On the free LiveKit plan, the first meeting after a quiet period waits 10–20 s for the translator to start.
+  - The AI voice can change after long pauses or pick the wrong gender (a known limit of the preview model), and Japanese or Korean to English pauses about 2 s in the middle of sentences, because the verb comes at the end.
+  - Gemini's language detection is often wrong on real voices, so the "Translating from…" label uses the language the speaker picked.
+  - The interface is only in Traditional Chinese, and a meeting holds at most 8 people.
+- **Speed**: about 3 s from speech to translated voice (at the listener: median 1.5–3.2 s, 95th percentile 3.5–4.3 s in the 30-minute test).
+- **Cost**: about US$2.2 for that 30-minute meeting (three speakers, six translations); audio is sent only while people are talking.
+- **What I would add next**: a summary of the meeting in each person's language, a glossary for names and technical terms, and an English interface.
+
+## 5. How to Run It
+
+You need Node.js 20+ with pnpm, Python 3.11+ with [uv](https://docs.astral.sh/uv/), a [LiveKit Cloud](https://cloud.livekit.io) project (the free plan works) and a [Gemini API key](https://aistudio.google.com/apikey).
+
+1. Install the packages and create the settings files: `pnpm run setup` (it copies `.env.example` to `.env.local` and `translator/.env.example` to `translator/.env.local`).
+2. Put your own keys in them: `LIVEKIT_URL`, `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` in both files, and `GEMINI_API_KEY` in `translator/.env.local`. **Never upload `.env.local`.**
+3. Run the web app and the translator together: `pnpm run dev`, then open http://localhost:3000 in Chrome.
+4. To try it alone, use a normal window and an incognito window as two people, turn on the microphone in only one of them, and wear headphones.
+
+Tests: `pnpm test` (web unit tests), `pnpm test:agent` (agent lint and tests) and `pnpm test:e2e` (end-to-end tests; they use real LiveKit and Gemini, so they cost a little). Deployment (Vercel and LiveKit Cloud) follows the original example's README in [docs/example-README.md](docs/example-README.md).
+
+## 6. AI Tools Used
+
+- **Claude Code** (Anthropic): I decided what the app should do and made the decisions on features, trade-offs and costs; Claude Code wrote most of the code stage by stage, ran the tests and deployed it, and I tested every stage by hand before accepting it. The specification, decision log and known issues are in [CLAUDE.md](CLAUDE.md) (in Chinese), and the commit history follows the stages.
+- **Claude** (Anthropic, in the Claude app): helped write this README, draw the architecture diagram, and edit the demo video (cuts, subtitles and narration script).
+- **Kokoro-82M** (open-source text-to-speech, run with sherpa-onnx): the English narrator in the demo video. The video says on screen and in the narration that this voice is AI.
+
+## 7. References and Credits
+
+- **Code from others**: [livekit-examples/gemini-live-translate](https://github.com/livekit-examples/gemini-live-translate) (MIT License), commit [`4fe4eac`](https://github.com/livekit-examples/gemini-live-translate/commit/4fe4eac4391807c2279b4167d99906a2a3676159). This project is built on it: I kept its translation core (the agent's router, Gemini session and audio pipeline, and the agent dispatch in the token API), changed it a lot, and replaced the whole web interface. The first commit in this repository imports the example unchanged (plus my specification in `CLAUDE.md`), so a diff from it shows everything I changed. The example's original README is in [docs/example-README.md](docs/example-README.md).
+- **Documentation**: [Gemini Live Translate](https://aistudio.google.com/docs/live-api/live-translate), [Gemini Live session management](https://aistudio.google.com/docs/live-api/session-management), [Gemini Live API reference](https://aistudio.google.com/api-reference/live), [LiveKit docs](https://docs.livekit.io), [Next.js docs](https://nextjs.org/docs), [Vercel docs](https://vercel.com/docs)
+- **Models and services**: Gemini 3.5 Live Translate (Google), LiveKit Cloud, Vercel
+- **Data**: no dataset; the automated tests speak with synthetic macOS `say` voices (Meijia, Samantha, Kyoko)
+- **Voices**: in the demo video, the Chinese and English speech in the meeting is my own voice; the narrator is an AI voice (Kokoro-82M); all translated voices are AI-generated by Gemini
+- **Images and icons**: the logo and line icons were drawn as SVG for this project; fonts Noto Serif TC, Noto Sans TC, Manrope and JetBrains Mono (SIL Open Font License)
+- **License**: MIT, inherited from the example (see [LICENSE](LICENSE))

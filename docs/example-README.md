@@ -1,4 +1,4 @@
-> **來源說明**：本專案（譯起開會）以 LiveKit 官方範例 [livekit-examples/gemini-live-translate](https://github.com/livekit-examples/gemini-live-translate)（MIT 授權）為基礎修改，取自上游 commit [`4fe4eac`](https://github.com/livekit-examples/gemini-live-translate/commit/4fe4eac4391807c2279b4167d99906a2a3676159)（2026-10-22），授權條款見 [LICENSE](LICENSE)。以下暫時保留範例原本的英文說明。
+> **來源說明**：本專案（譯起開會）以 LiveKit 官方範例 [livekit-examples/gemini-live-translate](https://github.com/livekit-examples/gemini-live-translate)（MIT 授權）為基礎修改，取自上游 commit [`4fe4eac`](https://github.com/livekit-examples/gemini-live-translate/commit/4fe4eac4391807c2279b4167d99906a2a3676159)（2026-10-22），授權條款見 [LICENSE](../LICENSE)。以下暫時保留範例原本的英文說明。
 
 # Live Translate
 
