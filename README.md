@@ -1,4 +1,4 @@
-# YiQi KaiHui (譯起開會): Video Meetings with a Live AI Interpreter
+# Video Conferencing Speech Translation System
 
 **English** | [中文](README.zh-TW.md)
 
@@ -7,7 +7,7 @@
 
 ## Demo Video
 
-[![Watch the demo video (3 min 3 s)](https://img.youtube.com/vi/vCYCPbjK1s4/hqdefault.jpg)](https://www.youtube.com/watch?v=vCYCPbjK1s4)
+[![Watch the demo video (3 min 6 s)](https://img.youtube.com/vi/kDVd5OXPVJ4/hqdefault.jpg)](https://www.youtube.com/watch?v=kDVd5OXPVJ4)
 
 ## Screenshots
 

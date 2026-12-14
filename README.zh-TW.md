@@ -1,4 +1,4 @@
-# 譯起開會：有 AI 即時口譯的視訊會議
+# 視訊會議語音翻譯系統
 
 [English](README.md) | **中文**
 
@@ -7,7 +7,7 @@
 
 ## 示範影片
 
-[![觀看示範影片（3 分 3 秒）](https://img.youtube.com/vi/vCYCPbjK1s4/hqdefault.jpg)](https://www.youtube.com/watch?v=vCYCPbjK1s4)
+[![觀看示範影片（3 分 6 秒）](https://img.youtube.com/vi/kDVd5OXPVJ4/hqdefault.jpg)](https://www.youtube.com/watch?v=kDVd5OXPVJ4)
 
 ## 截圖
 
